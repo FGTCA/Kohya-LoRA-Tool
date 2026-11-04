@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 
 PROJECT_KEY = "moss_models"
-KEYS = ("dit", "te", "vae", "preview_checkpoint")
+KEYS = ("dit", "sft_dit", "te", "vae", "preview_checkpoint")
 REQUIRED = ("dit", "te", "vae")
 REPO = "Comfy-Org/MOSS-Image"
 REVISION = "f28da8f93449c16cfa7efa07dcd1303a1c0c44d1"
@@ -23,6 +23,8 @@ def _entry(filename, label, repo, path):
 LINKS = {
     "dit": _entry("moss_image_base_bf16.safetensors", "MOSS-Image Base 训练底模（10.2 GB）", REPO,
                   "diffusion_models/moss_image_base_bf16.safetensors"),
+    "sft_dit": _entry("moss_image_sft_bf16.safetensors", "MOSS-Image SFT 训练底模 BF16（10.2 GB）", REPO,
+                      "diffusion_models/moss_image_sft_bf16.safetensors"),
     "te": _entry("qwen3.5_9b_bf16.safetensors", "Qwen3.5-9B BF16 文本编码器（19.3 GB）", "Comfy-Org/Qwen3.5",
                  "text_encoders/qwen3.5_9b_bf16.safetensors"),
     "vae": _entry("flux2-vae_small.safetensors", "FLUX.2 小型 VAE（0.25 GB）", REPO,
@@ -70,17 +72,17 @@ def _validated(identities, kind, allow_quant=False):
     formats = {normalize(k): v for k, v in formats.items()}
     def shape(key):
         return tensors.get(key, {}).get("shape")
-    if kind in ("dit", "preview_checkpoint"):
+    if kind in ("dit", "sft_dit", "preview_checkpoint"):
         if shape("video_embedder.weight") != [3072, 128] or shape("final_linear_video.weight") != [128, 3072] or shape("text_embedder.proj.weight") != [3072, 4096]:
             raise ValueError("请选择 MOSS-Image 5B DiT，文本编码器或其他模型不能作为底模。")
         for i in range(42):
             if shape(f"layers.{i}.proj.qkv.weight") != [9216, 3072] and not all(shape(f"layers.{i}.proj.{part}.weight") == [3072, 3072] for part in ("q", "k", "v")):
                 raise ValueError("MOSS-Image 底模需要完整的 42 层权重。")
-        if kind == "dit":
-            if any("sft" in Path(item[0]).stem.lower() for item in identities):
+        if kind in ("dit", "sft_dit"):
+            if kind == "dit" and any("sft" in Path(item[0]).stem.lower() for item in identities):
                 raise ValueError("SFT 用于预览和出图；训练请选择 MOSS-Image Base。")
             if formats or any(v.get("dtype") not in ("BF16", "F16", "F32") for k, v in tensors.items() if k.endswith("weight") and len(v.get("shape", [])) >= 2):
-                raise ValueError("训练底模请选择 BF16 / FP16 Base，训练精度由引擎设置。")
+                raise ValueError("训练底模请选择 BF16 / FP16 浮点模型，训练精度由引擎设置。")
         elif any(v.get("format") not in ("int8_tensorwise",) for v in formats.values()):
             raise ValueError("SFT 预览仅支持浮点或 int8 ConvRot 权重。")
     elif kind == "te":
@@ -172,8 +174,10 @@ def files(core, selection=None, allow_quant=False):
     return {key: row["path"] if row["present"] else None for key, row in rows(core, selection, allow_quant=allow_quant).items()}
 
 
-def missing(core, selection=None, preview=False, base_preview=False, allow_quant=False):
-    required = (*REQUIRED, "preview_checkpoint") if preview and not base_preview else REQUIRED
+def missing(core, selection=None, preview=False, base_preview=False, allow_quant=False, sft_training=False):
+    required = (("sft_dit", "te", "vae") if sft_training else REQUIRED)
+    if preview and not base_preview:
+        required = (*required, "preview_checkpoint")
     return [row["error"] or "缺少 " + LINKS[key][1] for key, row in rows(core, selection, allow_quant=allow_quant).items()
             if key in required and not row["present"]]
 

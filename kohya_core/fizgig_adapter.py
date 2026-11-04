@@ -24,7 +24,10 @@ def models(core, family, params=None):
     params = params or {}
     if family == "moss_image":
         from .moss_models import files, settings, quantized_encoder_supported
-        return files(core, settings(params), allow_quant=quantized_encoder_supported(params))
+        result = files(core, settings(params), allow_quant=quantized_encoder_supported(params))
+        if (params.get("params") or {}).get("moss_train_sft", params.get("moss_train_sft", False)):
+            result["dit"] = result.get("sft_dit")
+        return result
     if family == "zimage":
         from .zimage_fizgig import files, settings
         return files(core, settings(params))
@@ -40,7 +43,9 @@ def models(core, family, params=None):
         f["preview_checkpoint"] = str(Path(core.flux2_models_dir()) / "flux-2-klein-9b.safetensors")
         if not Path(f["preview_checkpoint"]).is_file(): f["preview_checkpoint"] = None
         return f
-    if family == "qwen_image21": return core.qwen21_fz_model_files()
+    if family == "qwen_image21":
+        from .qwen21_models import files
+        return files(core, params.get("qwen21_fz_models"))
     if family == "minimax":
         f = core.h3_fz_model_files(params.get("h3_models"))
         return dict(f, vae=f.get("video_vae"), speed_lora=f.get("turbo_lora"))
@@ -71,10 +76,13 @@ def missing(core, family, params=None):
     files = models(core, family, params)
     if family == "moss_image":
         from .moss_models import missing as missing_moss, settings, quantized_encoder_supported
-        return missing_moss(core, settings(params), allow_quant=quantized_encoder_supported(params))
+        return missing_moss(core, settings(params), allow_quant=quantized_encoder_supported(params), sft_training=bool(((params or {}).get("params") or {}).get("moss_train_sft", (params or {}).get("moss_train_sft", False))))
     if family == "zimage":
         from .zimage_fizgig import missing as missing_zimage, settings
         return missing_zimage(core, settings(params))
+    if family == "qwen_image21":
+        from .qwen21_models import missing as missing_qwen21
+        return missing_qwen21(core, (params or {}).get("qwen21_fz_models"))
     if family == "sdxl":
         # A complete SDXL checkpoint contains the UNet, both text encoders and VAE.
         checkpoint = files.get("dit")
@@ -117,7 +125,7 @@ def _helper_configs(core, family, logf):
     return str(root), spec["repo"]
 
 
-def _validate(core, family, files, version=None):
+def _validate(core, family, files, version=None, moss_train_sft=False):
     required = ("dit", "te", "vae")
     if family in ("qwen_image21", "zimage") or (family == "minimax" and files.get("training_adapter")):
         required += ("training_adapter",)
@@ -126,7 +134,8 @@ def _validate(core, family, files, version=None):
         if not path or not Path(path).is_file(): raise RuntimeError("缺少 %s 的 %s 模型，请先准备模型文件。" % (family, key))
         if not core._safetensors_complete(path):
             raise RuntimeError("模型文件不完整或损坏：%s。请重新下载该文件。" % path)
-    validate_base(core, family, files["dit"])
+    if family != "moss_image" or not moss_train_sft:
+        validate_base(core, family, files["dit"])
     if family in ("zimage", "moss_image"):
         if family == "moss_image":
             from .moss_models import validate
@@ -134,7 +143,7 @@ def _validate(core, family, files, version=None):
             from .zimage_fizgig import validate
         for key in required:
             if family == "moss_image":
-                validate(files[key], key, allow_quant=version == LATEST_VERSION)
+                validate(files[key], "sft_dit" if key == "dit" and moss_train_sft else key, allow_quant=version == LATEST_VERSION)
             else:
                 validate(files[key], key)
     if family == "krea2" and core._safetensors_is_prequantized(files["dit"]):
@@ -261,14 +270,17 @@ def train_lora(core, record, logf, mode, params, vram_gb, resume_from, progress)
     if family == "minimax":
         from .h3_models import validate_selected
         validate_selected(core, params.get("h3_models"))
+    moss_train_sft = family == "moss_image" and bool(params.get("moss_train_sft"))
+    if moss_train_sft and version != LATEST_VERSION:
+        raise RuntimeError("MOSS SFT LoRA 训练需要 Fizgig v8.9.6，请切换引擎版本。")
     files = models(core, family, params)
-    _validate(core, family, files, version=version)
+    _validate(core, family, files, version=version, moss_train_sft=moss_train_sft)
     if family == "moss_image":
         if params.get("moss_preview_base"):
             files["preview_checkpoint"] = None
         if core._sample_preview_enabled(params, vram_gb):
             from .moss_models import missing as missing_moss, settings, validate
-            errors = missing_moss(core, settings(params), preview=True, base_preview=bool(params.get("moss_preview_base")), allow_quant=version == LATEST_VERSION)
+            errors = missing_moss(core, settings(params), preview=True, base_preview=bool(params.get("moss_preview_base")), allow_quant=version == LATEST_VERSION, sft_training=moss_train_sft)
             if errors: raise RuntimeError("；".join(errors))
             if files.get("preview_checkpoint"): validate(files["preview_checkpoint"], "preview_checkpoint")
     if family == "krea2":
@@ -353,6 +365,8 @@ def train_lora(core, record, logf, mode, params, vram_gb, resume_from, progress)
                     "model_mtime_ns": model_path.stat().st_mtime_ns,
                     "rank": rank, "alpha": alpha, "optimizer": optimizer,
                     "learning_rate": lr, "adaptive_lr": list(adaptive) if adaptive else None}
+    if moss_train_sft:
+        run_identity["moss_train_sft"] = True
     if custom_schedule:
         run_identity["lr_schedule"] = lr_spec
     if family == "zimage" or (family == "minimax" and files.get("training_adapter")):
@@ -459,6 +473,10 @@ def train_lora(core, record, logf, mode, params, vram_gb, resume_from, progress)
         logf("[MOSS 多角色] %d 个角色；保留原触发词；DOP %s。" % (len(roles), "开启：每 2 步、权重 2" if dop else "关闭"))
     if resume_from: cmd += ["--resume", str(resume_from)]
     options = []
+    if moss_train_sft:
+        options.append("lora_sft=1")
+        core._record_effective(moss_train_sft=True)
+        logf("[Fizgig · MOSS] SFT 底模：仅训练注意力层。")
     if family == "moss_image" and version == LATEST_VERSION:
         options += ["lownoise_pct=" + run_identity["moss_clean_end"]]
         core._record_effective(moss_clean_end=run_identity["moss_clean_end"])

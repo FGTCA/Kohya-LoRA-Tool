@@ -162,7 +162,7 @@ except Exception:  # pragma: no cover
 
 APP_NAME = "Kohya-SS LoRA 一键工具（画风 / 人物）"
 # 应用版本号：安装包/窗口标题/关于 共用；发布新包时同步更新这里和 installer.iss
-APP_VERSION = "0.19.24"
+APP_VERSION = "0.19.25"
 
 # ---------- 配色主题（Material 浅色） ----------
 INDIGO = "#5B5FE6"
@@ -899,7 +899,7 @@ def _bundled_musubi_zip():
 
 
 # musubi-tuner 源码国内直链（工具仓库内已提交的离线包，jsDelivr CDN；GitHub 直连国内慢）
-MUSUBI_CN_ZIP_URL = ("https://cdn.jsdelivr.net/gh/l1934332574-maker/"
+MUSUBI_CN_ZIP_URL = ("https://cdn.jsdelivr.net/gh/FGTCA/"
                      "Kohya-LoRA-Tool@main/installers/musubi-tuner/musubi-tuner-main.zip")
 
 
@@ -6614,8 +6614,9 @@ def _train_qwen21_fizgig_legacy(logf=print, mode="qwen21_fz", params=None, vram_
     logf("[Qwen-Image-2.1(Fizgig)] 底模精度：%s" % quant_mode)
     _warn_alloc_conf(logf)
     vpy, fz_dir, env = _fizgig_v65_training_context(logf, "Qwen-Image-2.1(Fizgig)")
-    files = qwen21_fz_model_files()
-    missing = qwen21_fz_missing_models()
+    from kohya_core.qwen21_models import files as selected_files, missing as selected_missing
+    files = selected_files(sys.modules[__name__], params.get("qwen21_fz_models"))
+    missing = selected_missing(sys.modules[__name__], params.get("qwen21_fz_models"))
     if missing:
         raise RuntimeError("Qwen-Image-2.1 缺少模型文件，请下载到 models/qwen_image21/：\n\n" + "\n".join(missing))
     train_dir = dataset_train_dir("character", params.get("project"))
@@ -9965,6 +9966,9 @@ def train_fizgig_lora(logf=print, mode="krea2_fz", params=None, vram_gb=None, re
     if mode == "krea2_fz" and "krea2_models" not in params:
         from kohya_core.krea2_models import settings
         params["krea2_models"] = settings(load_project(params.get("project")) if params.get("project") else None)
+    if mode == "qwen21_fz" and "qwen21_fz_models" not in params:
+        from kohya_core.qwen21_models import settings
+        params["qwen21_fz_models"] = settings(load_project(params.get("project")) if params.get("project") else None)
     if mode == "h3_fz" and "h3_models" not in params:
         from kohya_core.h3_models import settings
         params["h3_models"] = settings(load_project(params.get("project")) if params.get("project") else None)
@@ -10314,7 +10318,7 @@ def gpu_status_text():
 # ---------- 配置导出 / 导入（可分享；不含本机路径与提示词，提示词可选） ----------
 _CFG_PARAM_INT_KEYS = ("rank", "alpha", "repeats", "max_epochs", "resolution", "video_steps", "video_frames", "batch_size", "sample_interval", "sample_seed")
 _CFG_PARAM_FLOAT_KEYS = ("unet_lr", "te_lr")
-_CFG_PARAM_BOOL_KEYS = ("pixai_character", "pixai_copyright", "pixai_style", "strong_bind", "clean_concept", "sample_preview", "compile", "keep_user_captions", "overwrite", "amd_mode", "h3_caption_replace", "h3_sync_trigger", "moss_preview_base")
+_CFG_PARAM_BOOL_KEYS = ("pixai_character", "pixai_copyright", "pixai_style", "strong_bind", "clean_concept", "sample_preview", "compile", "keep_user_captions", "overwrite", "amd_mode", "h3_caption_replace", "h3_sync_trigger", "moss_preview_base", "moss_train_sft")
 _CFG_PARAM_STR_KEYS = ("pixai_threshold", "fizgig_version", "optimizer", "quant_mode", "blocks_to_swap", "save_every", "crop_ratio", "gc", "fizgig_qwen_preset", "wd14_model", "noise_offset", "min_snr_gamma", "caption_method", "caption_language", "caption_length")
 _CFG_PROMPT_KEYS = ("trigger", "style_caption", "sample_prompt", "global_pos", "global_neg")
 _CFG_AT_LABEL_TO_KEY = {v: k for k, v in AT_SUB_LABELS.items()}
@@ -14803,7 +14807,7 @@ def system_status(force=False):
     return data
 
 
-GITHUB_REPO = "l1934332574-maker/Kohya-LoRA-Tool"
+GITHUB_REPO = "FGTCA/Kohya-LoRA-Tool"
 MODELSCOPE_MIRROR = "FGtiancai/Kohya-LoRA-Tool"  # 魔搭国内镜像（Setup.exe + update.json）
 
 

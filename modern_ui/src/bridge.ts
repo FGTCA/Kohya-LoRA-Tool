@@ -334,6 +334,7 @@ export interface DesktopApi {
   select_krea2_encoder(project_name: string, choice: Krea2EncoderChoice): Promise<{ ok: boolean; message?: string; error?: string }>
   select_krea2_component(project_name: string, key: string, action?: "select" | "default" | "disable"): Promise<{ ok: boolean; cancelled?: boolean; path?: string; message?: string; error?: string }>
   select_moss_component(project_name: string, key: string, action?: "select" | "default"): Promise<{ ok: boolean; cancelled?: boolean; path?: string; message?: string; error?: string }>
+  select_qwen21_fz_component(project_name: string, key: string, action?: "select" | "default" | "disable"): Promise<{ ok: boolean; cancelled?: boolean; path?: string; message?: string; error?: string }>
   select_zimage_fz_component(project_name: string, key: string, action?: "select" | "default"): Promise<{ ok: boolean; cancelled?: boolean; path?: string; message?: string; error?: string }>
   select_h3_component(project_name: string, key: string, action?: "select" | "default" | "disable"): Promise<{ ok: boolean; cancelled?: boolean; path?: string; message?: string; error?: string }>
   get_model_downloads(mode: string, project_name?: string): Promise<ModelDownloadList>

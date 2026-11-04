@@ -25,6 +25,7 @@ from kohya_core.training_media import sample_files, image_preview, is_sample
 from kohya_core.model_catalog import catalog as model_catalog, resolve_choice
 from kohya_core.fizgig_engine import runtime as fizgig_runtime, source_version as fizgig_source_version, LATEST_VERSION as FIZGIG_TARGET, SUPPORTED_STANDARD as FIZGIG_STANDARD, MOSS_VERSION, SUPPORTED_MOSS, SUPPORTED_ZIMAGE, compatible_versions as fizgig_compatible_versions, legacy_project_version as fizgig_legacy_version, target_version as fizgig_target_version, use_runtime as fizgig_use_runtime
 from kohya_core.fizgig_adapter import FAMILIES as FIZGIG_FAMILIES, models as fizgig_models, missing as fizgig_missing, _validate as validate_fizgig_models
+from kohya_core.qwen21_models import settings as qwen21_settings, rows as qwen21_rows, files as qwen21_files, missing as qwen21_missing, validate as validate_qwen21_component
 from kohya_core.zimage_fizgig import settings as zimage_fz_settings, rows as zimage_fz_rows, validate as validate_zimage_fz_component, files as zimage_fz_files, models_dir as zimage_fz_models_dir
 from kohya_core.moss_models import settings as moss_settings, rows as moss_rows, validate as validate_moss_component, files as moss_files, models_dir as moss_models_dir, missing as moss_missing, quantized_encoder_supported as moss_quantized
 from kohya_core.h3_models import settings as h3_settings, rows as h3_rows, validate as validate_h3_component, validate_selected as validate_h3_selected, training_precision as h3_training_precision, required_keys as h3_required_keys, validate_download as validate_h3_download
@@ -66,7 +67,7 @@ _MODERN_IMPORT_EXTRA_PARAMS = {
     "wd14_model", "overwrite", "keep_user_captions", "amd_mode", "fizgig_qwen_preset",
     "batch_size", "gc", "sample_prompt", "sample_seed", "global_pos", "global_neg",
     "caption_method", "caption_language", "caption_length",
-    "h3_caption_replace", "h3_sync_trigger", "moss_preview_base",
+    "h3_caption_replace", "h3_sync_trigger", "moss_preview_base", "moss_train_sft",
     "mask_mode", "mask_floor", "mask_overwrite_auto", "mask_source",
 }
 
@@ -634,7 +635,7 @@ class ModernUIBridge(LoRAWorkbenchBridge):
     def _model_download_spec(self, mode, project_name=""):
         mode = str(mode or "")
         specs = {
-            "moss_fz": ("MOSS-Image 训练组件", "Base 训练 · SFT 预览", "MOSS_MODEL_LINKS", "moss_models_dir", "moss_model_files", {"dit", "te", "vae"}),
+            "moss_fz": ("MOSS-Image 训练组件", "可选择 Base / SFT 训练底模", "MOSS_MODEL_LINKS", "moss_models_dir", "moss_model_files", {"dit", "te", "vae"}),
             "zimage_fz": ("Z-Image Turbo 训练组件", "本地文件与按需下载", "ZIMAGE_FZ_MODEL_LINKS", "zimage_fz_models_dir", "zimage_fz_model_files", {"dit", "te", "vae", "training_adapter"}),
             "anima_fz": ("Anima 模型", "Fizgig 标准 28 层 Anima 组件", "ANIMA_FZ_MODEL_LINKS", "anima_fz_models_dir", "anima_fz_model_files", {"dit", "te", "vae"}),
             "sdxl_fz": ("SDXL 模型", "完整 SDXL 底模；已有第三方底模可直接选择", "SDXL_FZ_MODEL_LINKS", "sdxl_fz_models_dir", "sdxl_fz_model_files", {"dit"}),
@@ -669,11 +670,11 @@ class ModernUIBridge(LoRAWorkbenchBridge):
                 links["te"] = (entry[0], "Qwen3.5-9B 文本编码器（默认 BF16；可选本地 INT8 / 4-bit GPTQ）", *entry[2:])
         asset_dir = str(getattr(self.core, dir_name)())
         config = self.core.load_project(str(project_name or "")) if project_name else {}
-        selection = moss_settings(config) if mode == "moss_fz" else zimage_fz_settings(config) if mode == "zimage_fz" else h3_settings(config) if mode == "h3_fz" else krea2_settings(config) if mode == "krea2_fz" else None
+        selection = qwen21_settings(config) if mode == "qwen21_fz" else moss_settings(config) if mode == "moss_fz" else zimage_fz_settings(config) if mode == "zimage_fz" else h3_settings(config) if mode == "h3_fz" else krea2_settings(config) if mode == "krea2_fz" else None
         if mode == "krea2_fz":
             state = krea2_rows(self.core, selection, allow_fp8=links_name == "KREA2_FZ_MODEL_LINKS")
         else:
-            state = moss_rows(self.core, selection, allow_quant=moss_quantized(config)) if mode == "moss_fz" else zimage_fz_rows(self.core, selection) if mode == "zimage_fz" else h3_rows(self.core, selection) if mode == "h3_fz" else {}
+            state = qwen21_rows(self.core, selection) if mode == "qwen21_fz" else moss_rows(self.core, selection, allow_quant=moss_quantized(config)) if mode == "moss_fz" else zimage_fz_rows(self.core, selection) if mode == "zimage_fz" else h3_rows(self.core, selection) if mode == "h3_fz" else {}
         existing = ({key: row["path"] if row["present"] else None for key, row in state.items()}
                     if state else getattr(self.core, files_name)())
         required = set(required)
@@ -681,6 +682,9 @@ class ModernUIBridge(LoRAWorkbenchBridge):
             required.add(krea2_encoder_key(existing, selection))
         if mode == "moss_fz":
             params = self._classic_training_params(config or {"mode": mode}, project_name)
+            if params.get("moss_train_sft"):
+                required.discard("dit")
+                required.add("sft_dit")
             if self.core._sample_preview_enabled(params, self._safe_vram()) and not params.get("moss_preview_base"):
                 required.add("preview_checkpoint")
         if mode == "h3_fz":
@@ -715,14 +719,14 @@ class ModernUIBridge(LoRAWorkbenchBridge):
                 "required_group": "主模型（二选一）" if main_choice else "文本编码器（二选一）" if encoder_choice else "",
                 "optional": key not in required and not main_choice and not encoder_choice,
                 "part_size": part_size,
-                "local_select": mode in ("h3_fz", "krea2_fz", "zimage_fz", "moss_fz") and bool(project_name),
+                "local_select": mode in ("h3_fz", "krea2_fz", "zimage_fz", "moss_fz", "qwen21_fz") and bool(project_name),
                 "manual": bool(row.get("manual")), "disabled": bool(row.get("disabled")),
                 "validation_error": row.get("error", ""), "detail": row.get("detail", ""),
                 "selected": bool(row.get("selected")), "in_use": bool(row.get("in_use")),
             })
         note = ""
         if mode == "moss_fz":
-            note = "选择已有文件或按需下载。训练使用浮点 Base；SFT 仅供预览。Qwen3.5-9B 保持完整精度，小显存逐层加载；分片请放在同一目录并选择第一片。"
+            note = "选择已有文件或按需下载。训练可选 Base 或 SFT 浮点底模；SFT 预览模型单独配置。小显存文本编码器逐层加载；分片请放在同一目录。"
         elif mode == "zimage_fz":
             note = "Turbo BF16 / FP16 单文件、Qwen3-4B、FLUX.1 VAE 和训练适配器均需准备，可指定已有文件。适配器训练时冻结，预览和成品不包含它。Base 请使用 AI Toolkit 入口。"
         elif mode == "krea2_at":
@@ -734,7 +738,7 @@ class ModernUIBridge(LoRAWorkbenchBridge):
         elif mode == "video":
             note = "主模型可选 int8 或 nvfp4 其中一个；文本编码器和视频 VAE 需要准备，音频 VAE 可选。"
         elif mode == "qwen21_fz":
-            note = "DiT、VAE、文本编码器和训练适配器为训练必需；speed LoRA 仅供预览，可选。"
+            note = "可选择已有本地文件，无需复制；请确认各组件与 Qwen-Image-2.1 匹配。训练适配器为必需，speed LoRA 仅供预览。"
         elif mode == "h3_fz":
             note = "支持本地组件，无需复制或改名。图片训练需准备 Circlestone 适配器：训练时冻结，预览和成品不包含它。主模型支持 pruned int8 ConvRot 或完整浮点版本；音频 VAE 按需准备，Turbo LoRA 可选。"
         else:
@@ -792,6 +796,44 @@ class ModernUIBridge(LoRAWorkbenchBridge):
         config["moss_models"] = values
         if not self.core.save_project(project_name, config):
             return {"ok": False, "error": "组件设置保存失败，请重试。"}
+        self.core.clear_status_cache()
+        return {"ok": True, "message": "组件设置已保存。", "path": path}
+
+    def select_qwen21_fz_component(self, project_name, key, action="select"):
+        guard = self._agent_guard()
+        if guard: return guard
+        if key not in self.core.QWEN21_FZ_MODEL_LINKS or action not in ("select", "default", "disable"):
+            return {"ok": False, "error": "组件或操作无效。"}
+        if action == "disable" and key != "speed_lora":
+            return {"ok": False, "error": "训练必需组件不能停用。"}
+        config = self.core.load_project(str(project_name or ""))
+        if not config or config.get("mode") != "qwen21_fz":
+            return {"ok": False, "error": "请在 Qwen-Image-2.1 项目内选择组件。"}
+        with self._task_lock:
+            if self._task and self._task.get("status") in ("running", "awaiting_review"):
+                return {"ok": False, "error": "请等当前任务结束后再修改组件。"}
+        path = ""
+        if action == "select":
+            row = qwen21_rows(self.core, qwen21_settings(config))[key]
+            chosen = self.choose_path("model", row["path"], "qwen21_fz_component_" + key)
+            if not chosen.get("ok") or chosen.get("cancelled"): return chosen
+            path = os.path.abspath(os.path.expanduser(str(chosen.get("path") or "").strip().strip('"')))
+            try: validate_qwen21_component(self.core, path, key)
+            except (ValueError, OSError) as exc: return {"ok": False, "error": str(exc)}
+        guard = self._agent_guard()
+        if guard: return guard
+        with self._task_lock:
+            if self._task and self._task.get("status") in ("running", "awaiting_review"):
+                return {"ok": False, "error": "任务已经启动，请结束后再修改组件。"}
+            config = self.core.load_project(str(project_name or ""))
+            if not config or config.get("mode") != "qwen21_fz":
+                return {"ok": False, "error": "项目已变化，请重新打开模型设置。"}
+            values = qwen21_settings(config)
+            if action == "default": values.pop(key, None)
+            else: values[key] = path
+            config["qwen21_fz_models"] = values
+            if not self.core.save_project(project_name, config):
+                return {"ok": False, "error": "组件设置保存失败，请重试。"}
         self.core.clear_status_cache()
         return {"ok": True, "message": "组件设置已保存。", "path": path}
 
@@ -985,11 +1027,11 @@ class ModernUIBridge(LoRAWorkbenchBridge):
         os.makedirs(asset_dir, exist_ok=True)
         dest = os.path.join(asset_dir, os.path.basename(filename))
         config = self.core.load_project(str(project_name or "")) if project_name else {}
-        selected_before = moss_settings(config) if mode == "moss_fz" else zimage_fz_settings(config) if mode == "zimage_fz" else h3_settings(config) if mode == "h3_fz" else krea2_settings(config) if mode == "krea2_fz" else {}
+        selected_before = qwen21_settings(config) if mode == "qwen21_fz" else moss_settings(config) if mode == "moss_fz" else zimage_fz_settings(config) if mode == "zimage_fz" else h3_settings(config) if mode == "h3_fz" else krea2_settings(config) if mode == "krea2_fz" else {}
         if mode == "krea2_fz":
             existing = krea2_files(self.core, selected_before, allow_fp8=links_name == "KREA2_FZ_MODEL_LINKS")
         else:
-            existing = moss_files(self.core, selected_before, allow_quant=moss_quantized(config)) if mode == "moss_fz" else zimage_fz_files(self.core, selected_before) if mode == "zimage_fz" else self.core.h3_fz_model_files(selected_before) if mode == "h3_fz" else getattr(self.core, files_name)()
+            existing = qwen21_files(self.core, selected_before) if mode == "qwen21_fz" else moss_files(self.core, selected_before, allow_quant=moss_quantized(config)) if mode == "moss_fz" else zimage_fz_files(self.core, selected_before) if mode == "zimage_fz" else self.core.h3_fz_model_files(selected_before) if mode == "h3_fz" else getattr(self.core, files_name)()
         if existing.get(key) and os.path.isfile(existing[key]):
             return {"ok": False, "error": "该模型文件已存在，无需重复下载。"}
         task_id = self._begin_task("下载模型文件", "download", mode=mode, key=key)
@@ -1054,6 +1096,19 @@ class ModernUIBridge(LoRAWorkbenchBridge):
                             current["moss_models"] = values
                             if not self.core.save_project(project_name, current):
                                 raise OSError("模型已下载，但路径保存失败；请重新选择文件。")
+                except (ValueError, OSError) as exc:
+                    ok, failure = False, str(exc)
+            if ok and mode == "qwen21_fz":
+                try:
+                    validate_qwen21_component(self.core, path, key)
+                    if project_name and key in selected_before:
+                        current = self.core.load_project(project_name)
+                        if current and current.get("mode") == mode and qwen21_settings(current).get(key) == selected_before[key]:
+                            values = qwen21_settings(current)
+                            values.pop(key, None)
+                            current["qwen21_fz_models"] = values
+                            if not self.core.save_project(project_name, current):
+                                raise OSError("模型已下载，但项目路径保存失败；请重新选择文件。")
                 except (ValueError, OSError) as exc:
                     ok, failure = False, str(exc)
             if ok and mode == "zimage_fz":
@@ -2184,7 +2239,8 @@ class ModernUIBridge(LoRAWorkbenchBridge):
         if mode == "moss_fz":
             preview_missing = moss_missing(self.core, params.get("moss_models"),
                 preview=self.core._sample_preview_enabled(params, self._safe_vram()),
-                base_preview=bool(params.get("moss_preview_base")), allow_quant=moss_quantized(params))
+                base_preview=bool(params.get("moss_preview_base")), allow_quant=moss_quantized(params),
+                sft_training=bool(params.get("moss_train_sft")))
             if preview_missing:
                 return {"ok": False, "error": "；".join(preview_missing)}
         if mode == "krea2_fz" and params.get("krea2_models"):
@@ -2324,7 +2380,9 @@ class ModernUIBridge(LoRAWorkbenchBridge):
             model_path = str(krea2_files(self.core, params.get("krea2_models"),
                                          allow_fp8=params.get("fizgig_version") in FIZGIG_STANDARD).get("raw") or model_path)
         if mode == "moss_fz":
-            model_path = str(moss_files(self.core, params.get("moss_models"), allow_quant=moss_quantized(params)).get("dit") or model_path)
+            model_path = str(moss_files(self.core, params.get("moss_models"), allow_quant=moss_quantized(params)).get("sft_dit" if params.get("moss_train_sft") else "dit") or model_path)
+        if mode == "qwen21_fz":
+            model_path = str(qwen21_files(self.core, params.get("qwen21_fz_models")).get("dit") or model_path)
         if mode == "zimage_fz":
             model_path = str(zimage_fz_files(self.core, params.get("zimage_fz_models")).get("dit") or model_path)
         plan = {
@@ -2750,7 +2808,7 @@ class ModernUIBridge(LoRAWorkbenchBridge):
             # are reused without silently selecting another dataset or engine.
             if patch.get("mode") != current.get("mode") or patch.get("base_type") != current.get("base_type"):
                 return {"ok": False, "error": "当前模式或底模类型已变化，不能直接恢复这条记录。"}
-            for key in ("raw_dir", "reg_dir", "base_model", "train_env", "h3_models", "krea2_models", "zimage_fz_models", "moss_models", "at_model", "output_dir"):
+            for key in ("raw_dir", "reg_dir", "base_model", "train_env", "h3_models", "krea2_models", "zimage_fz_models", "moss_models", "qwen21_fz_models", "at_model", "output_dir"):
                 patch.pop(key, None)
             if current.get("training_kind") == "slider":
                 if patch.get("training_kind") != "slider":
@@ -2804,7 +2862,7 @@ class ModernUIBridge(LoRAWorkbenchBridge):
         getattr(self.core, "reset_effective", lambda: None)()
         root_keys = ("mode", "base_type", "at_sub_mode", "concept_type", "fast_tier", "trigger",
                      "raw_dir", "reg_dir", "base_model", "style_preset", "style_caption",
-                     "train_env", "unet_only", "global_pos", "global_neg", "at_model", "krea2_models", "zimage_fz_models", "moss_models", "training_kind", "multi_character", "output_dir", "initial_lora", "training_origin", "h3_models")
+                     "train_env", "unet_only", "global_pos", "global_neg", "at_model", "krea2_models", "zimage_fz_models", "moss_models", "qwen21_fz_models", "training_kind", "multi_character", "output_dir", "initial_lora", "training_origin", "h3_models")
         record_config = {key: config[key] for key in root_keys if key in config}
         stored_params = config.get("params") if isinstance(config.get("params"), dict) else {}
         record_config["params"] = {key: value for key, value in stored_params.items() if key in WORKSPACE_PARAM_KEYS}
@@ -4310,7 +4368,7 @@ class ModernUIBridge(LoRAWorkbenchBridge):
                 missing = list(core.flux2_fz_missing_models())
                 asset_dir = core.flux2_models_dir()
             elif mode == "qwen21_fz":
-                missing = list(core.qwen21_fz_missing_models())
+                missing = qwen21_missing(core, qwen21_settings(project_config))
                 asset_dir = core.qwen21_fz_models_dir()
             elif mode == "h3_fz":
                 media = core.scan_fizgig_h3_dataset(project_config.get("raw_dir")) if project_config.get("raw_dir") else None
@@ -4588,7 +4646,7 @@ class ModernUIBridge(LoRAWorkbenchBridge):
                 if isinstance(raw_params, dict):
                     params = dict(imported_config.get("params") or {})
                     supplemented = 0
-                    bool_params = {"overwrite", "amd_mode", "moss_preview_base"}
+                    bool_params = {"overwrite", "amd_mode", "moss_preview_base", "moss_train_sft"}
                     int_params = {"video_frames"}
                     float_params = {"noise_offset", "min_snr_gamma"}
                     for key in _MODERN_IMPORT_EXTRA_PARAMS:

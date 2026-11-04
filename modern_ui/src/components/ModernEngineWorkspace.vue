@@ -53,7 +53,7 @@ const draft = reactive({
   caption_method: 'wd14', caption_language: 'zh', caption_length: 'brief',
   lr_scheduler: 'auto', lr_warmup_steps: '',
   batch_size: '', gc: 'auto', mask_mode: 'off', mask_source: 'photo', mask_floor: '0.1', mask_overwrite_auto: false,
-  moss_preview_base: false, h3_caption_replace: false, h3_sync_trigger: true, strong_bind: true, clean_concept: true, compile: false, overwrite: false, keep_user_captions: false, amd_mode: false,
+  moss_preview_base: false, moss_train_sft: false, h3_caption_replace: false, h3_sync_trigger: true, strong_bind: true, clean_concept: true, compile: false, overwrite: false, keep_user_captions: false, amd_mode: false,
 })
 
 const isKrea2 = computed(() => props.mode === 'krea2_fz')
@@ -145,6 +145,7 @@ function hydrate(config?: ProjectConfig | null) {
   draft.clean_concept = params.clean_concept === undefined ? true : Boolean(params.clean_concept)
   draft.sample_preview_mode = params.sample_preview == null ? 'auto' : Boolean(params.sample_preview) ? 'on' : 'off'
   draft.moss_preview_base = Boolean(params.moss_preview_base)
+  draft.moss_train_sft = Boolean(params.moss_train_sft)
   draft.compile = Boolean(params.compile)
   draft.overwrite = Boolean(params.overwrite)
   draft.keep_user_captions = Boolean(params.keep_user_captions)
@@ -211,7 +212,7 @@ function makePatch(): ProjectConfig {
   for (const key of ['rank', 'alpha', 'unet_lr', 'te_lr', 'repeats', 'max_epochs', 'resolution', 'video_steps', 'video_frames', 'save_every', 'sample_interval', 'lr_scheduler', 'lr_warmup_steps', 'sample_seed', 'optimizer', 'crop_ratio', 'sample_prompt', 'noise_offset', 'min_snr_gamma', 'quant_mode', 'blocks_to_swap', 'batch_size', 'gc', 'wd14_model', 'fizgig_qwen_preset'] as const) {
     if (dirty.has(`params.${key}`)) params[key] = draft[key]
   }
-  for (const key of ['strong_bind', 'clean_concept', 'compile', 'overwrite', 'keep_user_captions', 'amd_mode', 'h3_caption_replace', 'h3_sync_trigger', 'moss_preview_base'] as const) {
+  for (const key of ['strong_bind', 'clean_concept', 'compile', 'overwrite', 'keep_user_captions', 'amd_mode', 'h3_caption_replace', 'h3_sync_trigger', 'moss_preview_base', 'moss_train_sft'] as const) {
     if (dirty.has(`params.${key}`)) params[key] = draft[key]
   }
   if (dirty.has('params.sample_preview')) params.sample_preview = draft.sample_preview_mode === 'auto' ? null : draft.sample_preview_mode === 'on'
@@ -335,11 +336,13 @@ const isAmdGpu = computed(() => String(props.details.gpu_vendor || '').toLowerCa
         </component>
         <Krea2ComponentsPanel v-if="isKrea2" :setup="details.krea2_components" :disabled="componentBusy || !desktop" :version-pending="componentVersionPending" @configure="requestAction(modelAction)" @select-encoder="requestAction('krea2_encoder:' + $event)" @component="(key, action) => requestAction('krea2_component:' + key + ':' + action)" />
         <section v-if="mode === 'moss_fz'" class="engine-card">
-          <header class="engine-card-heading"><div><h2>模型与训练组件</h2><small>Base 训练 · SFT 预览</small></div><button class="engine-button compact" type="button" @click="requestAction(modelAction)">配置与下载</button></header>
+          <header class="engine-card-heading"><div><h2>模型与训练组件</h2><small>选择训练底模与预览组件</small></div><button class="engine-button compact" type="button" @click="requestAction(modelAction)">配置与下载</button></header>
           <div v-for="item in details.moss_components?.items || []" :key="item.key" class="zimage-component-row">
             <span>{{ item.label }}</span><small :title="item.path">{{ item.validation_error || (item.present ? item.path : '未准备') }}</small>
           </div>
-          <label class="engine-check"><input v-model="draft.moss_preview_base" type="checkbox" @change="markParam('moss_preview_base')" />使用训练 Base 预览（默认使用 SFT）</label>
+          <label class="engine-check"><input v-model="draft.moss_train_sft" type="checkbox" @change="markParam('moss_train_sft')" />使用 SFT 底模训练 LoRA（需要 Fizgig v8.9.6 和 SFT BF16 底模）</label>
+          <p class="engine-hint">SFT 训练仅调整注意力层；Base 训练更稳定，建议优先使用 Base。</p>
+          <label class="engine-check"><input v-model="draft.moss_preview_base" type="checkbox" @change="markParam('moss_preview_base')" />使用当前训练底模预览（默认使用 SFT 预览模型）</label>
         </section>
         <section v-if="mode === 'zimage_fz'" class="engine-card">
           <header class="engine-card-heading"><div><h2>模型与训练组件</h2><small>Z-Image Turbo · 8 步 / CFG 1</small></div><button class="engine-button compact" type="button" @click="requestAction(modelAction)">配置与下载</button></header>

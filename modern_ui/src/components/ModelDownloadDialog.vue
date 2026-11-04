@@ -134,6 +134,8 @@ async function selectLocal(item: ModelDownloadItem, action: 'select' | 'default'
       ? await api.select_krea2_component(props.projectName, item.key, action)
       : props.mode === 'moss_fz'
          ? await api.select_moss_component(props.projectName, item.key, action === 'disable' ? 'default' : action)
+         : props.mode === 'qwen21_fz'
+         ? await api.select_qwen21_fz_component(props.projectName, item.key, action)
          : props.mode === 'zimage_fz'
          ? await api.select_zimage_fz_component(props.projectName, item.key, action === 'disable' ? 'default' : action)
          : await api.select_h3_component(props.projectName, item.key, action)

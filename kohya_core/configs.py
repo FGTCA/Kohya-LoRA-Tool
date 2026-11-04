@@ -642,6 +642,6 @@ for _key in ("global_pos", "global_neg", "quant_mode", "blocks_to_swap", "optimi
 GUIDE_STEPS["moss_fz"] = [
     {"id":"env", "label":"① 环境准备", "btn":"去准备", "check":"env", "act":"cmd_env", "tip":"准备 Python / Git。"},
     {"id":"fizgig", "label":"② Fizgig v8.9.6", "btn":"配置环境", "check":"fizgig", "act":"cmd_install_fizgig", "tip":"MOSS-Image 使用独立版本源码。"},
-    {"id":"models", "label":"③ 模型与组件", "btn":"查看配置", "check":"moss_models", "act":"cmd_dl_moss_models", "tip":"训练 Base、Qwen3.5-9B、FLUX.2 VAE；SFT 供预览。"},
+    {"id":"models", "label":"③ 模型与组件", "btn":"查看配置", "check":"moss_models", "act":"cmd_dl_moss_models", "tip":"选择 Base 或 SFT 训练底模，配置 Qwen3.5-9B 与 FLUX.2 VAE。"},
     {"id":"raw", "label":"④ 图集与标签", "btn":"去选择", "check":"raw", "act":"cmd_pick_raw", "tip":"选择训练图片并检查描述。"},
 ]

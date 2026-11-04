@@ -66,12 +66,13 @@ class MossIntegrationTests(unittest.TestCase):
     def test_params_keep_components_and_preview_choice(self):
         with tempfile.TemporaryDirectory() as root:
             core = core_for(root)
-            config = {'mode':'moss_fz','params':{'moss_preview_base':True}, 'moss_models':{'dit':'local.safetensors'}}
+            config = {'mode':'moss_fz','params':{'moss_preview_base':True, 'moss_train_sft':True}, 'moss_models':{'dit':'local.safetensors'}}
             got = training_params(core, config, 'moss-test')
             self.assertEqual(got['fizgig_version'], 'v8.5.0')
             self.assertEqual((got['rank'],got['alpha'],got['max_epochs'],got['resolution']), (16,16,50,512))
             self.assertEqual(got['moss_models'], config['moss_models'])
             self.assertTrue(got['moss_preview_base'])
+            self.assertTrue(got['moss_train_sft'])
             self.assertNotIn('sample_preview', got)
 
     def test_old_project_versions_stay_explicit(self):
@@ -110,7 +111,7 @@ class MossIntegrationTests(unittest.TestCase):
             bridge = ModernUIBridge(core)
             got = bridge.get_model_downloads('moss_fz','test')
             self.assertTrue(got['ok'])
-            self.assertEqual(len(got['items']),4)
+            self.assertEqual(len(got['items']),5)
             self.assertTrue(all(row['local_select'] for row in got['items']))
             self.assertIn('Base',got['note'])
 
@@ -182,7 +183,7 @@ class MossIntegrationTests(unittest.TestCase):
             self.assertEqual(download_mock.call_count,1)
         self.assertFalse(done[0][0])
 
-    def run_adapter(self, base_preview=False):
+    def run_adapter(self, base_preview=False, sft=False):
         with tempfile.TemporaryDirectory() as root:
             root=Path(root);core=core_for(root);image=root/'image.png';image.write_bytes(b'fixture');image.with_suffix('.txt').write_text('a blue-haired woman',encoding='utf-8')
             file=root/'weight.safetensors';file.write_bytes(b'fixture')
@@ -192,9 +193,9 @@ class MossIntegrationTests(unittest.TestCase):
             core._sample_preview_enabled.return_value=True;core._save_every_note.return_value=1;core._sample_seed.return_value=42;core._fizgig_sample_epochs.return_value=1
             core._fizgig_warmup_log_filter.side_effect=lambda fn:fn
             commands=[];core.run_stream.side_effect=lambda cmd,**kw:commands.append(cmd) or 0
-            files={k:str(file) for k in models.KEYS};params={'project':'moss','moss_preview_base':base_preview}
-            record={'version':engine.MOSS_VERSION,'source':str(root/'source'),'python':sys.executable}
-            with patch.object(adapter,'source_version',return_value=engine.MOSS_VERSION),patch.object(adapter,'models',return_value=files),patch.object(adapter,'_validate'),patch.object(adapter,'_env',return_value={}),patch.object(adapter,'_helper_configs',return_value=None),patch.object(models,'missing',return_value=[]),patch.object(models,'validate'):
+            files={k:str(file) for k in models.KEYS};params={'project':'moss','moss_preview_base':base_preview, 'moss_train_sft':sft}
+            record={'version':engine.LATEST_VERSION if sft else engine.MOSS_VERSION,'source':str(root/'source'),'python':sys.executable}
+            with patch.object(engine,'ensure_preview_offloading'),patch.object(adapter,'source_version',return_value=record['version']),patch.object(adapter,'models',return_value=files),patch.object(adapter,'_validate'),patch.object(adapter,'_env',return_value={}),patch.object(adapter,'_helper_configs',return_value=None),patch.object(models,'missing',return_value=[]),patch.object(models,'validate'):
                 adapter.train_lora(core,record,lambda s:None,'moss_fz',params,8,None,None)
             return commands[-1]
 
@@ -204,6 +205,19 @@ class MossIntegrationTests(unittest.TestCase):
         self.assertEqual(cmd[cmd.index('--sample_cfg_scale')+1],'4.0')
         self.assertIn('--preview_checkpoint',cmd)
         self.assertEqual(cmd[cmd.index('--family')+1],'moss_image')
+
+    def test_sft_training_passes_attention_only_option(self):
+        cmd = self.run_adapter(sft=True)
+        self.assertIn("lora_sft=1", cmd)
+        self.assertIn("--dit", cmd)
+
+    def test_sft_selection_changes_required_model(self):
+        state = {k: {"present": k != "sft_dit", "error": ""} for k in models.KEYS}
+        with patch.object(models, "rows", return_value=state):
+            self.assertEqual(models.missing(None), [])
+            self.assertEqual(len(models.missing(None, sft_training=True)), 1)
+        with patch.object(models, "files", return_value={"dit": "base", "sft_dit": "sft"}):
+            self.assertEqual(adapter.models(None, "moss_image", {"moss_train_sft": True})["dit"], "sft")
 
     def test_explicit_base_preview_omits_sft_switch(self):
         self.assertNotIn('--preview_checkpoint',self.run_adapter(True))

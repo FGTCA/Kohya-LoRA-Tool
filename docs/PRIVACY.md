@@ -25,6 +25,6 @@ The installer provides Windows uninstall support. Uninstalling the application d
 
 See [third-party notices](../THIRD_PARTY_NOTICES.md). Update and download services include [GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement), [ModelScope](https://modelscope.cn) and [jsDelivr](https://www.jsdelivr.com/terms/privacy-policy). Optional provider terms depend on the endpoint selected by the operator.
 
-For project questions, use [GitHub Issues](https://github.com/l1934332574-maker/Kohya-LoRA-Tool/issues) without posting private files or credentials.
+For project questions, use [GitHub Issues](https://github.com/FGTCA/Kohya-LoRA-Tool/issues) without posting private files or credentials.
 
 Last reviewed: 2026-10-26.

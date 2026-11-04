@@ -5,17 +5,17 @@
 <h1 align="center">Kohya-LoRA Tool</h1>
 
 <p align="center">
-  <a href="https://github.com/l1934332574-maker/Kohya-LoRA-Tool/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/l1934332574-maker/Kohya-LoRA-Tool?style=flat-square&amp;color=6366f1" /></a>
+  <a href="https://github.com/FGTCA/Kohya-LoRA-Tool/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/FGTCA/Kohya-LoRA-Tool?style=flat-square&amp;color=6366f1" /></a>
   <img alt="Windows 10 / 11" src="https://img.shields.io/badge/Windows-10%20%2F%2011-2563eb?style=flat-square" />
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/License-MIT-059669?style=flat-square" /></a>
 </p>
 
 <p align="center">
   <a href="README.zh-CN.md">简体中文</a> ·
-  <a href="https://github.com/l1934332574-maker/Kohya-LoRA-Tool/releases/latest">Download</a> ·
+  <a href="https://github.com/FGTCA/Kohya-LoRA-Tool/releases/latest">Download</a> ·
   <a href="https://modelscope.cn/models/FGtiancai/Kohya-LoRA-Tool">China mirror</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
-  <a href="https://github.com/l1934332574-maker/Kohya-LoRA-Tool/issues">Issues</a>
+  <a href="https://github.com/FGTCA/Kohya-LoRA-Tool/issues">Issues</a>
 </p>
 
 Train character, style and concept LoRAs on Windows with **four engines in one workspace**.
@@ -46,7 +46,7 @@ MOSS-Image uses Fizgig v8.5.0 with separate Base training and SFT preview models
 
 ## Quick start
 
-1. Download `Setup.exe` from [Releases](https://github.com/l1934332574-maker/Kohya-LoRA-Tool/releases/latest) or [ModelScope](https://modelscope.cn/models/FGtiancai/Kohya-LoRA-Tool). For the portable edition, extract the ZIP and run `Kohya一键工具.exe`.
+1. Download `Setup.exe` from [Releases](https://github.com/FGTCA/Kohya-LoRA-Tool/releases/latest) or [ModelScope](https://modelscope.cn/models/FGtiancai/Kohya-LoRA-Tool). For the portable edition, extract the ZIP and run `Kohya一键工具.exe`.
 2. Create a project, select a model and follow the setup guide.
 3. Import images, review captions and parameters, then train.
 
@@ -54,7 +54,7 @@ MOSS-Image uses Fizgig v8.5.0 with separate Base training and SFT preview models
 
 [User guide](README_使用说明.md) · [MCP](docs/MCP.md) · [Development](modern_ui/README.md) · [Changelog](CHANGELOG.md)
 
-**QQ group: 602396066** · [Report an issue](https://github.com/l1934332574-maker/Kohya-LoRA-Tool/issues)
+**QQ group: 602396066** · [Report an issue](https://github.com/FGTCA/Kohya-LoRA-Tool/issues)
 
 <details>
 <summary>Run from source</summary>

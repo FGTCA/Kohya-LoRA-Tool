@@ -15,7 +15,7 @@ function handler(mode = 'krea2_fz', response = { ok: true }) {
   const calls = []
   const invoke = name => async (...args) => { calls.push([name, ...args]); return response }
   const context = {
-    window: { pywebview: { api: { select_krea2_component: invoke('krea2'), select_h3_component: invoke('h3'), select_zimage_fz_component: invoke('zimage'), select_moss_component: invoke('moss') } } },
+    window: { pywebview: { api: { select_krea2_component: invoke('krea2'), select_h3_component: invoke('h3'), select_zimage_fz_component: invoke('zimage'), select_moss_component: invoke('moss'), select_qwen21_fz_component: invoke('qwen21') } } },
     props: { mode, projectName: 'demo' }, busy: { value: false }, selecting: { value: false }, error: { value: '' },
     loadList: async () => { calls.push(['reload']) }, emit: (...args) => calls.push(['emit', ...args]),
   }
@@ -75,4 +75,14 @@ test('MOSS cancelled picker preserves the current selection', async () => {
   assert.equal(calls.length, 1)
   assert.equal(context.selecting.value, false)
   assert.equal(context.error.value, '')
+})
+
+
+test('Qwen 2.1 routes local components to its own API', async () => {
+  for (const action of ['select', 'default', 'disable']) {
+    const { context, calls } = handler('qwen21_fz')
+    await context.invoke({ key: action === 'disable' ? 'speed_lora' : 'dit' }, action)
+    assert.deepEqual(calls[0], ['qwen21', 'demo', action === 'disable' ? 'speed_lora' : 'dit', action])
+    assert.ok(calls.some(call => call[0] === 'reload'))
+  }
 })

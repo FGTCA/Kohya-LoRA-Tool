@@ -4,9 +4,9 @@ Status: preparation for a SignPath Foundation application. No certificate has be
 
 ## Project and responsibilities
 
-Kohya-LoRA Tool is maintained in [this repository](https://github.com/l1934332574-maker/Kohya-LoRA-Tool).
+Kohya-LoRA Tool is maintained in [this repository](https://github.com/FGTCA/Kohya-LoRA-Tool).
 
-- Author, reviewer and proposed signing approver: [l1934332574-maker](https://github.com/l1934332574-maker).
+- Author, reviewer and proposed signing approver: [FGTCA](https://github.com/FGTCA).
 - Contributions from other accounts require maintainer review before inclusion in a signed build.
 - Before signing is enabled, the approver must enable MFA on GitHub and SignPath and confirm the signing configuration.
 
@@ -24,4 +24,4 @@ The following attribution will apply only after acceptance and activation: “Fr
 
 ## Privacy and reporting
 
-See the [privacy policy](PRIVACY.md). Report signature or package integrity concerns through [GitHub Issues](https://github.com/l1934332574-maker/Kohya-LoRA-Tool/issues). Do not post access tokens, private images or unredacted logs publicly.
+See the [privacy policy](PRIVACY.md). Report signature or package integrity concerns through [GitHub Issues](https://github.com/FGTCA/Kohya-LoRA-Tool/issues). Do not post access tokens, private images or unredacted logs publicly.

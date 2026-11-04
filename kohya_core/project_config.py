@@ -12,13 +12,13 @@ WORKSPACE_PARAM_KEYS = (
     'batch_size', 'gc', 'global_pos', 'global_neg',
     'caption_method', 'caption_language', 'caption_length',
     'pixai_character', 'pixai_copyright', 'pixai_style', 'pixai_threshold',
-    'h3_caption_replace', 'h3_sync_trigger', 'moss_preview_base',
+    'h3_caption_replace', 'h3_sync_trigger', 'moss_preview_base', 'moss_train_sft',
     'mask_mode', 'mask_floor', 'mask_overwrite_auto', 'mask_source', 'lr_scheduler', 'lr_warmup_steps',
 )
 BOOL_PARAM_KEYS = frozenset(('strong_bind', 'clean_concept', 'sample_preview',
                             'compile', 'overwrite', 'keep_user_captions', 'amd_mode',
                             'pixai_character', 'pixai_copyright', 'pixai_style',
-                            'h3_caption_replace', 'h3_sync_trigger', 'moss_preview_base', 'mask_overwrite_auto'))
+                            'h3_caption_replace', 'h3_sync_trigger', 'moss_preview_base', 'moss_train_sft', 'mask_overwrite_auto'))
 
 
 def normalize_learning_rate(value):
@@ -149,6 +149,9 @@ def training_params(core, config, project_name):
     if mode == "krea2_fz":
         from .krea2_models import settings
         params["krea2_models"] = settings(config)
+    if mode == "qwen21_fz":
+        from .qwen21_models import settings
+        params["qwen21_fz_models"] = settings(config)
     if mode == "zimage_fz":
         from .zimage_fizgig import settings
         params["zimage_fz_models"] = settings(config)

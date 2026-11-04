@@ -9,13 +9,13 @@
 <p align="center"><strong>四类引擎统一操作 · AI 助手协作训练 · 中文界面 · 免费开源</strong></p>
 
 <p align="center">
-  <a href="https://github.com/l1934332574-maker/Kohya-LoRA-Tool/releases/latest"><img alt="最新版本" src="https://img.shields.io/github/v/release/l1934332574-maker/Kohya-LoRA-Tool?style=flat-square&amp;color=6366f1" /></a>
+  <a href="https://github.com/FGTCA/Kohya-LoRA-Tool/releases/latest"><img alt="最新版本" src="https://img.shields.io/github/v/release/FGTCA/Kohya-LoRA-Tool?style=flat-square&amp;color=6366f1" /></a>
   <img alt="Windows 10 / 11" src="https://img.shields.io/badge/Windows-10%20%2F%2011-2563eb?style=flat-square" />
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/License-MIT-059669?style=flat-square" /></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/l1934332574-maker/Kohya-LoRA-Tool/releases/latest"><strong>下载安装</strong></a> ·
+  <a href="https://github.com/FGTCA/Kohya-LoRA-Tool/releases/latest"><strong>下载安装</strong></a> ·
   <a href="https://modelscope.cn/models/FGtiancai/Kohya-LoRA-Tool"><strong>国内下载</strong></a> ·
   <a href="CHANGELOG.md">更新记录</a> ·
   <a href="#交流与反馈"><strong>QQ 交流群：602396066</strong></a>
@@ -54,7 +54,7 @@ MOSS-Image 使用独立的 Fizgig v8.5.0，支持 Base 训练、SFT 预览与本
 
 ## 下载与开始训练
 
-- **安装版**：[GitHub Releases](https://github.com/l1934332574-maker/Kohya-LoRA-Tool/releases/latest) 或 [魔搭](https://modelscope.cn/models/FGtiancai/Kohya-LoRA-Tool) 下载 `Setup.exe`。
+- **安装版**：[GitHub Releases](https://github.com/FGTCA/Kohya-LoRA-Tool/releases/latest) 或 [魔搭](https://modelscope.cn/models/FGtiancai/Kohya-LoRA-Tool) 下载 `Setup.exe`。
 - **便携版**：下载 `KohyaLoraTool_*_portable.zip`，完整解压后运行 `Kohya一键工具.exe`。
 
 `Code → Download ZIP` 是源码。基础模型和训练环境按所选模式准备，首次使用需要下载相应资源。
@@ -99,7 +99,7 @@ AI 服务需自行配置，在线服务可能收费；助手效果取决于接�
 
 交流训练经验、反馈问题、讨论新功能。反馈训练故障时，请附上 **软件版本、模式 / 引擎、显卡型号、复现步骤和导出的日志**。
 
-也可以提交 [GitHub Issue](https://github.com/l1934332574-maker/Kohya-LoRA-Tool/issues) 或 Pull Request。
+也可以提交 [GitHub Issue](https://github.com/FGTCA/Kohya-LoRA-Tool/issues) 或 Pull Request。
 
 <details>
 <summary><strong>源码运行与使用文档</strong></summary>

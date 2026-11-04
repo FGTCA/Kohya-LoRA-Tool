@@ -110,7 +110,7 @@ a = Analysis(
         'kohya_core.moss_models', 'kohya_core.moss_multi_character',
         'gui.queue_window',
         'gui.modern_host', 'gui.lora_workbench_bridge', 'kohya_bundled_ui',
-        'kohya_core.qwen21_diffusers_compat',
+        'kohya_core.qwen21_diffusers_compat', 'kohya_core.qwen21_models',
     ],
     hookspath=[],
     hooksconfig={},
