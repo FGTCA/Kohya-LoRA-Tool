@@ -5,7 +5,7 @@ import re
 
 WORKSPACE_PARAM_KEYS = (
     'fizgig_version', 'rank', 'alpha', 'unet_lr', 'te_lr', 'repeats', 'max_epochs', 'resolution',
-    'save_every', 'sample_interval', 'sample_seed', 'video_steps', 'video_frames', 'optimizer',
+    'save_every', 'sample_interval', 'sample_seed', 'video_steps', 'video_frames', 'optimizer', 'moss_ema',
     'strong_bind', 'clean_concept', 'sample_preview', 'compile', 'crop_ratio',
     'sample_prompt', 'noise_offset', 'min_snr_gamma', 'quant_mode', 'blocks_to_swap',
     'fizgig_qwen_preset', 'wd14_model', 'overwrite', 'keep_user_captions', 'amd_mode',
@@ -117,7 +117,7 @@ def training_params(core, config, project_name):
     kind, warmup = normalize_schedule(stored)
     params['lr_scheduler'], params['lr_warmup_steps'] = kind, warmup
     params['gc'] = normalize_gradient_checkpointing(value('gc', 'auto'))
-    for key in ('optimizer', 'quant_mode', 'fizgig_qwen_preset'):
+    for key in ('optimizer', 'quant_mode', 'fizgig_qwen_preset', 'moss_ema'):
         params[key] = str(value(key, 'auto') or 'auto')
     for key in ('sample_prompt', 'blocks_to_swap', 'noise_offset', 'min_snr_gamma'):
         params[key] = value(key, '')
@@ -158,6 +158,8 @@ def training_params(core, config, project_name):
     if mode == "moss_fz":
         from .moss_models import settings
         params["moss_models"] = settings(config)
+        if params["moss_ema"] not in ("auto", "on", "off"):
+            raise ValueError("MOSS EMA 请选择自动、开启或关闭。")
     if mode == "h3_fz":
         from .h3_models import settings
         params["h3_models"] = settings(config)

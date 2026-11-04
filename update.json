@@ -1,7 +1,7 @@
 {
-  "version": "v0.19.25",
+  "version": "v0.19.26",
   "setup_url": "https://modelscope.cn/models/FGtiancai/Kohya-LoRA-Tool/resolve/master/Setup.exe",
   "setup_url_cn": "https://modelscope.cn/models/FGtiancai/Kohya-LoRA-Tool/resolve/master/Setup.exe",
-  "setup_sha256": "723ee34fa32bd9dad67a248657e60e4b247be2a62ab9768f4f6a216844ead6a0",
-  "notes": "安装若被拦截，请保留检测名称和安装日志；未签名提示不能单独证明文件有害，也不能据此认定杀毒检测一定是误报。\n\nv0.19.25 · 训练模型配置（2026-11-04）\n- 支持使用 MOSS-Image SFT 底模训练 LoRA。\n- Qwen-Image-2.1 训练组件支持选择已有本地模型。\n- 更新 GitHub 仓库地址。\n\n本次仅更新软件，训练引擎保持不变。"
+  "setup_sha256": "92d80a235092866ab1eabea64e43a1364e22337485602fa1c033d73520a47bb0",
+  "notes": "安装若被拦截，请保留检测名称和安装日志；未签名提示不能单独证明文件有害，也不能据此认定杀毒检测一定是误报。\n\nv0.19.26 · MOSS 训练修复（2026-11-05）\n- 修复已选择 SFT 训练仍被预检要求使用 Base 的问题。\n- 新增 MOSS EMA 开关，优化小显存下的自动设置，续训沿用快照配置。\n\n本次仅更新软件，训练引擎保持不变。"
 }

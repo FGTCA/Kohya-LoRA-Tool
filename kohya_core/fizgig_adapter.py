@@ -126,6 +126,8 @@ def _helper_configs(core, family, logf):
 
 
 def _validate(core, family, files, version=None, moss_train_sft=False):
+    if family == "moss_image" and moss_train_sft and version != LATEST_VERSION:
+        raise RuntimeError("MOSS SFT LoRA 训练需要 Fizgig v8.9.6，请切换引擎版本。")
     required = ("dit", "te", "vae")
     if family in ("qwen_image21", "zimage") or (family == "minimax" and files.get("training_adapter")):
         required += ("training_adapter",)
@@ -340,6 +342,15 @@ def train_lora(core, record, logf, mode, params, vram_gb, resume_from, progress)
     if family == "moss_image" and str(params.get("gc") or "auto").lower() in ("关闭", "off", "false", "0"):
         raise ValueError("MOSS-Image 由引擎管理梯度检查点，请选择自动或开启。")
     optimizer = str(params.get("optimizer") or "auto").lower()
+    previous = {}
+    if resume_from:
+        state_file = Path(resume_from) / "training_state.json"
+        previous = json.loads(state_file.read_text(encoding="utf-8")).get("kohya_runtime", {}) if state_file.is_file() else {}
+    ema_decay = .98
+    if family == "moss_image":
+        from .moss_models import training_options
+        optimizer, ema_decay = training_options(params, vram_gb, core.detect_gpu_vendor(), previous)
+        logf("[Fizgig · MOSS] 优化器 %s；EMA %s。" % (optimizer, "关闭" if not ema_decay else "开启（0.98）"))
     if optimizer == "auto": optimizer = "adamw8bit" if family == "qwen_image21" else "adamw"
     if optimizer not in ("adamw", "adamw8bit"):
         raise ValueError("Fizgig 普通 LoRA 当前支持 AdamW / AdamW8bit 优化器。")
@@ -367,6 +378,9 @@ def train_lora(core, record, logf, mode, params, vram_gb, resume_from, progress)
                     "learning_rate": lr, "adaptive_lr": list(adaptive) if adaptive else None}
     if moss_train_sft:
         run_identity["moss_train_sft"] = True
+    # Old snapshots implicitly used .98. Keep their identity unchanged.
+    if family == "moss_image" and ema_decay != .98:
+        run_identity["ema_decay"] = ema_decay
     if custom_schedule:
         run_identity["lr_schedule"] = lr_spec
     if family == "zimage" or (family == "minimax" and files.get("training_adapter")):
@@ -386,13 +400,11 @@ def train_lora(core, record, logf, mode, params, vram_gb, resume_from, progress)
         resumed_step = require_state(resume_from, "fizgig")
         core._record_effective(resume_step=resumed_step, resume_snapshot=Path(resume_from).name)
         logf("[续训] 使用完整 Fizgig 状态：已完成 %d 步；权重、优化器和随机数状态由引擎恢复。" % resumed_step)
-        state_file = Path(resume_from) / "training_state.json"
-        previous = json.loads(state_file.read_text(encoding="utf-8")).get("kohya_runtime", {}) if state_file.is_file() else {}
         if family == "minimax" and previous.get("family") == "minimax" and "training_type" not in previous:
             # Old H3 runs always enabled clip stills, matching the character strategy.
             previous["training_type"] = "character"
         if previous != run_identity:
-            raise RuntimeError("续训快照的引擎、底模、训练适配器、训练类型、rank、优化器、学习率计划或学习区域（遮罩内容 / 背景参与程度）与当前不同，或缺少版本记录。请使用原配置续训；改变这些设置后请从头训练。")
+            raise RuntimeError("续训快照的引擎、底模、训练适配器、训练类型、rank、优化器、EMA、学习率计划或学习区域（遮罩内容 / 背景参与程度）与当前不同，或缺少版本记录。请使用原配置续训；改变这些设置后请从头训练。")
     swap_text = str(numeric("blocks_to_swap", "auto")).strip().lower()
     swap = -1 if swap_text in ("auto", "自动", "") else int(swap_text)
     if swap < -1: raise ValueError("块交换应为自动或非负整数。")
@@ -442,7 +454,7 @@ def train_lora(core, record, logf, mode, params, vram_gb, resume_from, progress)
            "--precision", precision, "--blocks_to_swap", str(swap),
            "--network_dim", str(rank), "--network_alpha", str(alpha), "--learning_rate", str(lr),
            "--max_train_epochs", str(epochs), "--save_every_n_epochs", str(core._save_every_note(params, epochs, logf, family)),
-           "--seed", "42", "--optimizer_type", optimizer, "--ema_decay", "0.98",
+           "--seed", "42", "--optimizer_type", optimizer, "--ema_decay", str(ema_decay),
            "--compile_blocks", "on" if params.get("compile") else "off",
            "--save_state", "--save_state_on_train_end", "--keep_last_n_states", "2",
            "--vae", files["vae"], "--text_encoder", files["te"]]
@@ -538,6 +550,8 @@ def train_lora(core, record, logf, mode, params, vram_gb, resume_from, progress)
     if family == "minimax":
         core._record_effective(training_adapter=files.get("training_adapter") or "未使用",
                                training_adapter_loaded=False)
+    if family == "moss_image":
+        core._record_effective(ema_decay=ema_decay, ema_enabled=bool(ema_decay))
     monitored("[Fizgig] %s · %s · 普通 LoRA；%s 个素材，%s 轮。" % (version, family, count, epochs))
     def runtime_log(line):
         text = str(line)

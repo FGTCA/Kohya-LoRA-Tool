@@ -186,3 +186,23 @@ def quantized_encoder_supported(config=None):
     from .fizgig_engine import LATEST_VERSION
     config = config or {}
     return (config.get("fizgig_version") or (config.get("params") or {}).get("fizgig_version")) == LATEST_VERSION
+
+
+def training_options(params, vram_gb, vendor, previous=None):
+    """Resolve MOSS memory choices; automatic resume retains the saved runtime."""
+    previous = previous or {}
+    small = vram_gb is not None and 0 < float(vram_gb) <= 16.5
+    optimizer = str(params.get("optimizer") or "auto").lower()
+    ema = str(params.get("moss_ema") or "auto").lower()
+    if ema not in ("auto", "on", "off"):
+        raise ValueError("MOSS EMA 请选择自动、开启或关闭。")
+    if optimizer == "auto":
+        optimizer = (previous.get("optimizer") if previous.get("family") == "moss_image" else None) or (
+            "adamw8bit" if small and vendor == "nvidia" else "adamw")
+    if optimizer not in ("adamw", "adamw8bit"):
+        raise ValueError("MOSS 支持 AdamW / AdamW8bit 优化器。")
+    if ema == "auto" and previous.get("family") == "moss_image":
+        decay = float(previous.get("ema_decay", .98))
+    else:
+        decay = 0.0 if ema == "off" or (ema == "auto" and small) else .98
+    return optimizer, decay

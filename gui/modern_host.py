@@ -67,7 +67,7 @@ _MODERN_IMPORT_EXTRA_PARAMS = {
     "wd14_model", "overwrite", "keep_user_captions", "amd_mode", "fizgig_qwen_preset",
     "batch_size", "gc", "sample_prompt", "sample_seed", "global_pos", "global_neg",
     "caption_method", "caption_language", "caption_length",
-    "h3_caption_replace", "h3_sync_trigger", "moss_preview_base", "moss_train_sft",
+    "h3_caption_replace", "h3_sync_trigger", "moss_preview_base", "moss_train_sft", "moss_ema",
     "mask_mode", "mask_floor", "mask_overwrite_auto", "mask_source",
 }
 
@@ -2149,6 +2149,17 @@ class ModernUIBridge(LoRAWorkbenchBridge):
             rows.append({"label": "训练量口径", "value": "轮数 × 每轮批次数；重复目录、过滤及分桶会改变总步数。启动后的生效参数和进度为准"})
         if kohya and params.get("base_type") == "sdxl":
             rows.append({"label": "SDXL 分辨率", "value": "默认 512 是资源起点；请查看处理后图片细节，再按显存自行调高"})
+        if mode == "moss_fz":
+            from kohya_core.moss_models import training_options
+            previous = {}
+            resume = plan.get("resume_path")
+            if resume:
+                state_file = Path(resume) / "training_state.json"
+                if state_file.is_file():
+                    previous = json.loads(state_file.read_text(encoding="utf-8")).get("kohya_runtime", {})
+            optimizer, decay = training_options(params, self._safe_vram(), self.core.detect_gpu_vendor(), previous)
+            rows += [{"label": "优化器", "value": optimizer},
+                     {"label": "EMA", "value": "关闭" if not decay else "开启（0.98）"}]
         if mode == "h3_fz":
             kind = str(params.get("at_sub_mode") or "character")
             rows.append({"label": "视频静帧增强", "value": "画风模式关闭" if kind == "style" else "含视频时启用，辅助学习人物与对象细节"})
@@ -2258,7 +2269,9 @@ class ModernUIBridge(LoRAWorkbenchBridge):
                 return {"ok": False, "error": str(exc)}
         if mode in FIZGIG_FAMILIES and params.get("fizgig_version") in FIZGIG_STANDARD:
             try:
-                validate_fizgig_models(self.core, FIZGIG_FAMILIES[mode], fizgig_models(self.core, FIZGIG_FAMILIES[mode], params), version=params.get("fizgig_version"))
+                validate_fizgig_models(self.core, FIZGIG_FAMILIES[mode], fizgig_models(self.core, FIZGIG_FAMILIES[mode], params),
+                                       version=params.get("fizgig_version"),
+                                       moss_train_sft=mode == "moss_fz" and bool(params.get("moss_train_sft")))
             except (ValueError, RuntimeError, OSError) as exc:
                 return {"ok": False, "error": str(exc)}
         warnings = []
@@ -3578,6 +3591,8 @@ class ModernUIBridge(LoRAWorkbenchBridge):
                         raise ValueError()
                 except (TypeError, ValueError):
                     return {"ok": False, "error": "PixAI 内容标签阈值需要为 0.01 到 0.99。"}
+            if key == "moss_ema" and value not in ("auto", "on", "off"):
+                return {"ok": False, "error": "MOSS EMA 请选择自动、开启或关闭。"}
             if key == "fizgig_qwen_preset" and value not in ("auto", "fast", "standard", "style"):
                 return {"ok": False, "error": "Qwen-Image-2.1 训练预设无效。"}
             if key in ("lr_scheduler", "lr_warmup_steps"):

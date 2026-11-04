@@ -46,7 +46,7 @@ const configuredParams = new Set<string>()
 const draft = reactive({
   base_model: '', fizgig_version: '', global_pos: '', global_neg: '', raw_dir: '', trigger: '', reg_dir: '', style_preset: '自定义', style_caption: '', at_sub_mode: 'character', concept_type: 'form',
   rank: '', alpha: '', unet_lr: '', te_lr: '', repeats: '', max_epochs: '', resolution: '',
-  video_steps: '', video_frames: '', save_every: '', sample_interval: '', sample_seed: '1234', optimizer: 'auto',
+  video_steps: '', video_frames: '', save_every: '', sample_interval: '', sample_seed: '1234', optimizer: 'auto', moss_ema: 'auto',
   crop_ratio: '', sample_prompt: '', noise_offset: '', min_snr_gamma: '', quant_mode: 'auto',
   blocks_to_swap: '', pixai_character: false, pixai_copyright: false, pixai_style: false, pixai_threshold: '.17', wd14_model: 'swinv2-v3', sample_preview_mode: 'auto', fast_tier: 'auto', fizgig_qwen_preset: 'auto',
   // ★ 2026-09-27：批大小（留空 = 自动 1）/ 梯度检查点（auto / on / off）
@@ -146,6 +146,7 @@ function hydrate(config?: ProjectConfig | null) {
   draft.sample_preview_mode = params.sample_preview == null ? 'auto' : Boolean(params.sample_preview) ? 'on' : 'off'
   draft.moss_preview_base = Boolean(params.moss_preview_base)
   draft.moss_train_sft = Boolean(params.moss_train_sft)
+  draft.moss_ema = String(params.moss_ema || 'auto')
   draft.compile = Boolean(params.compile)
   draft.overwrite = Boolean(params.overwrite)
   draft.keep_user_captions = Boolean(params.keep_user_captions)
@@ -205,6 +206,7 @@ function makePatch(): ProjectConfig {
   for (const key of ['mask_mode', 'mask_floor', 'mask_overwrite_auto', 'mask_source'] as const) {
     if (dirty.has(`params.${key}`)) params[key] = draft[key]
   }
+  if (dirty.has('params.moss_ema')) params.moss_ema = draft.moss_ema
   if (dirty.has('params.fizgig_version')) params.fizgig_version = draft.fizgig_version
   for (const key of ['caption_method', 'caption_language', 'caption_length'] as const) {
     if (dirty.has(`params.${key}`)) params[key] = draft[key]
@@ -341,6 +343,8 @@ const isAmdGpu = computed(() => String(props.details.gpu_vendor || '').toLowerCa
             <span>{{ item.label }}</span><small :title="item.path">{{ item.validation_error || (item.present ? item.path : '未准备') }}</small>
           </div>
           <label class="engine-check"><input v-model="draft.moss_train_sft" type="checkbox" @change="markParam('moss_train_sft')" />使用 SFT 底模训练 LoRA（需要 Fizgig v8.9.6 和 SFT BF16 底模）</label>
+          <label class="engine-field"><span>EMA 权重平滑</span><select v-model="draft.moss_ema" class="engine-select" @change="markParam('moss_ema')"><option value="auto">自动（16 GB 及以下关闭）</option><option value="on">开启（0.98）</option><option value="off">关闭（节省显存）</option></select></label>
+          <p class="engine-hint">自动优化器在 16 GB 及以下 NVIDIA 显卡使用 AdamW8bit。断点续训时，自动选项沿用快照的优化器和 EMA；明确修改后需重新训练或追加训练。</p>
           <p class="engine-hint">SFT 训练仅调整注意力层；Base 训练更稳定，建议优先使用 Base。</p>
           <label class="engine-check"><input v-model="draft.moss_preview_base" type="checkbox" @change="markParam('moss_preview_base')" />使用当前训练底模预览（默认使用 SFT 预览模型）</label>
         </section>

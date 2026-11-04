@@ -75,6 +75,30 @@ class MossIntegrationTests(unittest.TestCase):
             self.assertTrue(got['moss_train_sft'])
             self.assertNotIn('sample_preview', got)
 
+    def test_ema_choice_survives_project_save_and_normalization(self):
+        with tempfile.TemporaryDirectory() as root:
+            core = core_for(root); bridge = ModernUIBridge(core)
+            with patch.object(bridge, '_agent_guard', return_value=None):
+                result = bridge.save_project_config('moss', {'params': {'moss_ema': 'off'}})
+            self.assertTrue(result['ok'], result)
+            config = core.save_project.call_args.args[1]
+            self.assertEqual(training_params(core, config, 'moss')['moss_ema'], 'off')
+
+    def test_ema_invalid_choice_is_rejected_before_save(self):
+        with tempfile.TemporaryDirectory() as root:
+            core = core_for(root); bridge = ModernUIBridge(core)
+            with patch.object(bridge, '_agent_guard', return_value=None):
+                result = bridge.save_project_config('moss', {'params': {'moss_ema': 'invalid'}})
+            self.assertFalse(result['ok'])
+            core.save_project.assert_not_called()
+
+    def test_auto_policy_preserves_amd_and_unknown_hardware_optimizer(self):
+        self.assertEqual(models.training_options({}, 12, 'amd'), ('adamw', 0.0))
+        self.assertEqual(models.training_options({}, None, 'nvidia'), ('adamw', .98))
+        self.assertEqual(models.training_options({}, 24, 'nvidia'), ('adamw', .98))
+        self.assertEqual(models.training_options({}, 24, 'nvidia',
+            {'family':'moss_image', 'optimizer':'adamw8bit', 'ema_decay':0.0}), ('adamw8bit', 0.0))
+
     def test_old_project_versions_stay_explicit(self):
         with tempfile.TemporaryDirectory() as root:
             core = core_for(root)
@@ -183,21 +207,57 @@ class MossIntegrationTests(unittest.TestCase):
             self.assertEqual(download_mock.call_count,1)
         self.assertFalse(done[0][0])
 
-    def run_adapter(self, base_preview=False, sft=False):
+    def run_adapter(self, base_preview=False, sft=False, extra=None, vram=8, resume=False):
         with tempfile.TemporaryDirectory() as root:
             root=Path(root);core=core_for(root);image=root/'image.png';image.write_bytes(b'fixture');image.with_suffix('.txt').write_text('a blue-haired woman',encoding='utf-8')
             file=root/'weight.safetensors';file.write_bytes(b'fixture')
             core.MIN_IMAGES={'moss_fz':1};core.FIZGIG_IMAGE_EXTS={'.png'}
             core._fizgig_qwen_image_subsets.return_value=([(str(root),1,1)],[])
             core._sanitize_dirname.side_effect=lambda s:s or ''
+            core.output_name_for.return_value = 'moss_lora'
             core._sample_preview_enabled.return_value=True;core._save_every_note.return_value=1;core._sample_seed.return_value=42;core._fizgig_sample_epochs.return_value=1
             core._fizgig_warmup_log_filter.side_effect=lambda fn:fn
             commands=[];core.run_stream.side_effect=lambda cmd,**kw:commands.append(cmd) or 0
             files={k:str(file) for k in models.KEYS};params={'project':'moss','moss_preview_base':base_preview, 'moss_train_sft':sft}
+            params.update(extra or {})
             record={'version':engine.LATEST_VERSION if sft else engine.MOSS_VERSION,'source':str(root/'source'),'python':sys.executable}
             with patch.object(engine,'ensure_preview_offloading'),patch.object(adapter,'source_version',return_value=record['version']),patch.object(adapter,'models',return_value=files),patch.object(adapter,'_validate'),patch.object(adapter,'_env',return_value={}),patch.object(adapter,'_helper_configs',return_value=None),patch.object(models,'missing',return_value=[]),patch.object(models,'validate'):
-                adapter.train_lora(core,record,lambda s:None,'moss_fz',params,8,None,None)
+                state = None
+                if resume:
+                    adapter.train_lora(core,record,lambda s:None,'moss_fz',{'project':'moss'},24,None,None)
+                    identity = json.loads(next(root.rglob('*.fizgig-runtime.json')).read_text(encoding='utf-8'))
+                    self.assertNotIn('ema_decay', identity)
+                    state = root / 'state'; state.mkdir()
+                    for name in ('lora.safetensors', 'optimizer.pt', 'rng.pt'):
+                        (state / name).write_bytes(b'fixture')
+                    (state / 'training_state.json').write_text(json.dumps({'global_step':1, 'kohya_runtime':identity}), encoding='utf-8')
+                adapter.train_lora(core,record,lambda s:None,'moss_fz',params,vram,state,None)
             return commands[-1]
+
+    def test_ema_off_reaches_training_command(self):
+        cmd = self.run_adapter(extra={'moss_ema': 'off'})
+        self.assertEqual(cmd[cmd.index('--ema_decay') + 1], '0.0')
+
+    def test_small_nvidia_auto_uses_8bit_optimizer(self):
+        cmd = self.run_adapter(vram=12)
+        self.assertEqual(cmd[cmd.index('--optimizer_type') + 1], 'adamw8bit')
+
+    def test_small_auto_disables_ema_but_manual_choices_win(self):
+        cmd = self.run_adapter(vram=12)
+        self.assertEqual(cmd[cmd.index('--ema_decay') + 1], '0.0')
+        cmd = self.run_adapter(vram=12, extra={'moss_ema':'on', 'optimizer':'adamw'})
+        self.assertEqual(cmd[cmd.index('--ema_decay') + 1], '0.98')
+        self.assertEqual(cmd[cmd.index('--optimizer_type') + 1], 'adamw')
+
+    def test_resume_keeps_legacy_auto_choices(self):
+        cmd = self.run_adapter(vram=12, resume=True)
+        self.assertEqual(cmd[cmd.index('--ema_decay') + 1], '0.98')
+        self.assertEqual(cmd[cmd.index('--optimizer_type') + 1], 'adamw')
+        self.assertIn('--resume', cmd)
+
+    def test_resume_rejects_explicit_ema_change(self):
+        with self.assertRaisesRegex(RuntimeError, 'EMA'):
+            self.run_adapter(vram=12, resume=True, extra={'moss_ema':'off'})
 
     def test_moss_sampling_uses_sft_and_official_settings(self):
         cmd=self.run_adapter()
@@ -279,6 +339,39 @@ class MossStructureTests(unittest.TestCase):
             with patch.object(bridge,'_classic_training_params',return_value=params), patch.object(bridge,'get_mode_workspace',return_value={'engine_ready':True,'missing_models':[]}), patch('gui.modern_host.moss_missing',return_value=['missing SFT']):
                 result=bridge._prepare_engine_training('test',{'mode':'moss_fz'})
             self.assertEqual(result, {'ok':False,'error':'missing SFT'})
+
+    def test_sft_preflight_uses_sft_validation_before_dataset_check(self):
+        with tempfile.TemporaryDirectory() as root:
+            core = core_for(root); bridge = ModernUIBridge(core)
+            path = Path(root) / 'moss_image_sft_bf16.safetensors'
+            path.write_bytes(b'fixture')
+            params = {'raw_dir':root, 'moss_train_sft':True, 'fizgig_version':engine.LATEST_VERSION}
+            header = self.dit_header()
+            header.update({'language_model.embed_tokens.weight':{'shape':[248320,4096]},
+                'encoder.conv_in.weight':{'shape':[128,3,3,3]},
+                'decoder.conv_in.weight':{'shape':[384,32,3,3]}, 'bn.running_mean':{'shape':[128]}})
+            header.update({f'language_model.layers.{i}.input_layernorm.weight':{'shape':[4096]} for i in range(32)})
+            for tensor in header.values():
+                tensor.setdefault('dtype', 'BF16')
+            core.MIN_IMAGES = {'moss_fz':15}
+            models._validated.cache_clear()
+            with patch.object(bridge, '_classic_training_params', return_value=params), \
+                 patch.object(bridge, 'get_mode_workspace', return_value={'engine_ready':True,'missing_models':[]}), \
+                 patch.object(bridge, '_training_image_count', return_value=0) as count, \
+                 patch('gui.modern_host.moss_missing', return_value=[]), \
+                 patch('gui.modern_host.fizgig_models', return_value={k:str(path) for k in ('dit','te','vae')}), \
+                 patch('kohya_core.h3_models._header', return_value=(header, {})):
+                result = bridge._prepare_engine_training('test', {'mode':'moss_fz'})
+                self.assertEqual(count.call_count, 1, result)
+                params['moss_train_sft'] = False
+                base_result = bridge._prepare_engine_training('test', {'mode':'moss_fz'})
+                params.update(moss_train_sft=True, fizgig_version=engine.MOSS_VERSION)
+                old_result = bridge._prepare_engine_training('test', {'mode':'moss_fz'})
+            models._validated.cache_clear()
+            self.assertEqual(count.call_count, 1)
+            self.assertIn('图集只有 0', result['error'])
+            self.assertIn('Base', base_result['error'])
+            self.assertIn('v8.9.6', old_result['error'])
 
     def test_finished_new_snapshot_does_not_offer_older_state(self):
         from tests.test_anima_component_integrity import legacy
