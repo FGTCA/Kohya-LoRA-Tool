@@ -91,6 +91,8 @@ a = Analysis(
         'kohya_core.amd_runtime', 'kohya_core.zimage_fizgig',
         'kohya_core.anima_ckpt',
         'kohya_core.anima_loader',
+        'kohya_core.anima_training',
+        'kohya_core.recent_models',
         'kohya_core.captioning', 'kohya_core.prompt_reverse', 'kohya_core.ram_caption',
         'kohya_core.prompt_reverse_models', 'kohya_core.qwen_vl_caption', 'kohya_core.pixai_caption',
         'kohya_core.assistant',

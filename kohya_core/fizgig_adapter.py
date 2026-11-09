@@ -23,10 +23,9 @@ def models_dir(core, family):
 def models(core, family, params=None):
     params = params or {}
     if family == "moss_image":
-        from .moss_models import files, settings, quantized_encoder_supported
+        from .moss_models import files, settings, quantized_encoder_supported, training_key
         result = files(core, settings(params), allow_quant=quantized_encoder_supported(params))
-        if (params.get("params") or {}).get("moss_train_sft", params.get("moss_train_sft", False)):
-            result["dit"] = result.get("sft_dit")
+        result["dit"] = result.get(training_key(params))
         return result
     if family == "zimage":
         from .zimage_fizgig import files, settings
@@ -75,8 +74,9 @@ def models(core, family, params=None):
 def missing(core, family, params=None):
     files = models(core, family, params)
     if family == "moss_image":
-        from .moss_models import missing as missing_moss, settings, quantized_encoder_supported
-        return missing_moss(core, settings(params), allow_quant=quantized_encoder_supported(params), sft_training=bool(((params or {}).get("params") or {}).get("moss_train_sft", (params or {}).get("moss_train_sft", False))))
+        from .moss_models import missing as missing_moss, settings, quantized_encoder_supported, training_key
+        return missing_moss(core, settings(params), allow_quant=quantized_encoder_supported(params),
+                            sft_training=training_key(params) == "sft_dit", heal_training=training_key(params) == "heal_dit")
     if family == "zimage":
         from .zimage_fizgig import missing as missing_zimage, settings
         return missing_zimage(core, settings(params))
@@ -278,11 +278,13 @@ def train_lora(core, record, logf, mode, params, vram_gb, resume_from, progress)
     files = models(core, family, params)
     _validate(core, family, files, version=version, moss_train_sft=moss_train_sft)
     if family == "moss_image":
-        if params.get("moss_preview_base"):
+        from .moss_models import preview_training
+        if preview_training(params):
             files["preview_checkpoint"] = None
         if core._sample_preview_enabled(params, vram_gb):
             from .moss_models import missing as missing_moss, settings, validate
-            errors = missing_moss(core, settings(params), preview=True, base_preview=bool(params.get("moss_preview_base")), allow_quant=version == LATEST_VERSION, sft_training=moss_train_sft)
+            errors = missing_moss(core, settings(params), preview=True, base_preview=preview_training(params), allow_quant=version == LATEST_VERSION, sft_training=moss_train_sft,
+                                  heal_training=bool(params.get("moss_train_heal")))
             if errors: raise RuntimeError("；".join(errors))
             if files.get("preview_checkpoint"): validate(files["preview_checkpoint"], "preview_checkpoint")
     if family == "krea2":
@@ -551,7 +553,8 @@ def train_lora(core, record, logf, mode, params, vram_gb, resume_from, progress)
         core._record_effective(training_adapter=files.get("training_adapter") or "未使用",
                                training_adapter_loaded=False)
     if family == "moss_image":
-        core._record_effective(ema_decay=ema_decay, ema_enabled=bool(ema_decay))
+        core._record_effective(ema_decay=ema_decay, ema_enabled=bool(ema_decay),
+                               moss_training_base="heal" if params.get("moss_train_heal") else "sft" if moss_train_sft else "base")
     monitored("[Fizgig] %s · %s · 普通 LoRA；%s 个素材，%s 轮。" % (version, family, count, epochs))
     def runtime_log(line):
         text = str(line)

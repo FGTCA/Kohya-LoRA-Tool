@@ -1,7 +1,7 @@
 {
-  "version": "v0.19.26",
+  "version": "v0.19.27",
   "setup_url": "https://modelscope.cn/models/FGtiancai/Kohya-LoRA-Tool/resolve/master/Setup.exe",
   "setup_url_cn": "https://modelscope.cn/models/FGtiancai/Kohya-LoRA-Tool/resolve/master/Setup.exe",
-  "setup_sha256": "92d80a235092866ab1eabea64e43a1364e22337485602fa1c033d73520a47bb0",
-  "notes": "安装若被拦截，请保留检测名称和安装日志；未签名提示不能单独证明文件有害，也不能据此认定杀毒检测一定是误报。\n\nv0.19.26 · MOSS 训练修复（2026-11-05）\n- 修复已选择 SFT 训练仍被预检要求使用 Base 的问题。\n- 新增 MOSS EMA 开关，优化小显存下的自动设置，续训沿用快照配置。\n\n本次仅更新软件，训练引擎保持不变。"
+  "setup_sha256": "1e035db3200073bad2a04435576afa60c9a1130cc6f7557c964c352f0c9182ed",
+  "notes": "安装若被拦截，请保留检测名称和安装日志；未签名提示不能单独证明文件有害，也不能据此认定杀毒检测一定是误报。\n\nv0.19.27 · 模型选择与训练修复（2026-11-09）\n- 新建项目记住同架构、同引擎上次保存的底模及组件路径。\n- 修复 Kohya Anima 文本编码器训练开关不生效的问题，需要支持 Qwen3 LoRA 的内核。\n- 新增 MOSS-Image Heal 可选训练底模，完善模型选择、预检及采样链路。\n\n本次仅更新软件，训练引擎保持不变。"
 }

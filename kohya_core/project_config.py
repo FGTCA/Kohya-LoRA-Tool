@@ -12,13 +12,13 @@ WORKSPACE_PARAM_KEYS = (
     'batch_size', 'gc', 'global_pos', 'global_neg',
     'caption_method', 'caption_language', 'caption_length',
     'pixai_character', 'pixai_copyright', 'pixai_style', 'pixai_threshold',
-    'h3_caption_replace', 'h3_sync_trigger', 'moss_preview_base', 'moss_train_sft',
+    'h3_caption_replace', 'h3_sync_trigger', 'moss_preview_base', 'moss_train_sft', 'moss_train_heal',
     'mask_mode', 'mask_floor', 'mask_overwrite_auto', 'mask_source', 'lr_scheduler', 'lr_warmup_steps',
 )
 BOOL_PARAM_KEYS = frozenset(('strong_bind', 'clean_concept', 'sample_preview',
                             'compile', 'overwrite', 'keep_user_captions', 'amd_mode',
                             'pixai_character', 'pixai_copyright', 'pixai_style',
-                            'h3_caption_replace', 'h3_sync_trigger', 'moss_preview_base', 'moss_train_sft', 'mask_overwrite_auto'))
+                            'h3_caption_replace', 'h3_sync_trigger', 'moss_preview_base', 'moss_train_sft', 'moss_train_heal', 'mask_overwrite_auto'))
 
 
 def normalize_learning_rate(value):
@@ -156,8 +156,9 @@ def training_params(core, config, project_name):
         from .zimage_fizgig import settings
         params["zimage_fz_models"] = settings(config)
     if mode == "moss_fz":
-        from .moss_models import settings
+        from .moss_models import settings, training_key
         params["moss_models"] = settings(config)
+        training_key(params)
         if params["moss_ema"] not in ("auto", "on", "off"):
             raise ValueError("MOSS EMA 请选择自动、开启或关闭。")
     if mode == "h3_fz":

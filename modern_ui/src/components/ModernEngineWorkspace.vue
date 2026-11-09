@@ -53,9 +53,17 @@ const draft = reactive({
   caption_method: 'wd14', caption_language: 'zh', caption_length: 'brief',
   lr_scheduler: 'auto', lr_warmup_steps: '',
   batch_size: '', gc: 'auto', mask_mode: 'off', mask_source: 'photo', mask_floor: '0.1', mask_overwrite_auto: false,
-  moss_preview_base: false, moss_train_sft: false, h3_caption_replace: false, h3_sync_trigger: true, strong_bind: true, clean_concept: true, compile: false, overwrite: false, keep_user_captions: false, amd_mode: false,
+  moss_preview_base: false, moss_train_sft: false, moss_train_heal: false, h3_caption_replace: false, h3_sync_trigger: true, strong_bind: true, clean_concept: true, compile: false, overwrite: false, keep_user_captions: false, amd_mode: false,
 })
 
+const mossTrainingBase = computed({
+  get: () => draft.moss_train_heal ? 'heal' : draft.moss_train_sft ? 'sft' : 'base',
+  set: (value: string) => {
+    draft.moss_train_sft = value === 'sft'
+    draft.moss_train_heal = value === 'heal'
+    markParam('moss_train_sft'); markParam('moss_train_heal')
+  },
+})
 const isKrea2 = computed(() => props.mode === 'krea2_fz')
 const componentVersionPending = computed(() => draft.fizgig_version !== props.details.fizgig_version)
 const isFizgig = computed(() => props.mode.endsWith('_fz'))
@@ -146,6 +154,7 @@ function hydrate(config?: ProjectConfig | null) {
   draft.sample_preview_mode = params.sample_preview == null ? 'auto' : Boolean(params.sample_preview) ? 'on' : 'off'
   draft.moss_preview_base = Boolean(params.moss_preview_base)
   draft.moss_train_sft = Boolean(params.moss_train_sft)
+  draft.moss_train_heal = Boolean(params.moss_train_heal)
   draft.moss_ema = String(params.moss_ema || 'auto')
   draft.compile = Boolean(params.compile)
   draft.overwrite = Boolean(params.overwrite)
@@ -214,7 +223,7 @@ function makePatch(): ProjectConfig {
   for (const key of ['rank', 'alpha', 'unet_lr', 'te_lr', 'repeats', 'max_epochs', 'resolution', 'video_steps', 'video_frames', 'save_every', 'sample_interval', 'lr_scheduler', 'lr_warmup_steps', 'sample_seed', 'optimizer', 'crop_ratio', 'sample_prompt', 'noise_offset', 'min_snr_gamma', 'quant_mode', 'blocks_to_swap', 'batch_size', 'gc', 'wd14_model', 'fizgig_qwen_preset'] as const) {
     if (dirty.has(`params.${key}`)) params[key] = draft[key]
   }
-  for (const key of ['strong_bind', 'clean_concept', 'compile', 'overwrite', 'keep_user_captions', 'amd_mode', 'h3_caption_replace', 'h3_sync_trigger', 'moss_preview_base', 'moss_train_sft'] as const) {
+  for (const key of ['strong_bind', 'clean_concept', 'compile', 'overwrite', 'keep_user_captions', 'amd_mode', 'h3_caption_replace', 'h3_sync_trigger', 'moss_preview_base', 'moss_train_sft', 'moss_train_heal'] as const) {
     if (dirty.has(`params.${key}`)) params[key] = draft[key]
   }
   if (dirty.has('params.sample_preview')) params.sample_preview = draft.sample_preview_mode === 'auto' ? null : draft.sample_preview_mode === 'on'
@@ -335,6 +344,7 @@ const isAmdGpu = computed(() => String(props.details.gpu_vendor || '').toLowerCa
           <p v-if="details.fizgig_engine_detail" class="engine-hint">{{ componentVersionPending ? '版本切换尚未保存。' : details.fizgig_engine_detail }}</p>
           <p class="engine-hint">{{ isV7 ? '普通 LoRA · 文本编码器冻结 · 新版独立缓存。预览按轮数触发，开始时不额外采样，最后一轮只有满足间隔才采样。' : '旧版本项目继续使用原训练入口；升级软件不会自动迁移训练参数和续训快照。' }}</p>
           <p v-if="['anima_fz','sdxl_fz'].includes(mode)" class="engine-hint">上游实验性入口。{{ mode==='anima_fz' ? '仅支持标准 28 层 Anima；2.9B / 40 层请选 Kohya。' : '支持完整 SDXL 同架构底模；不训练文本编码器。' }}</p>
+          <p v-if="mode === 'anima_fz'" class="engine-hint">此 Fizgig 入口只训练 DiT LoRA，文本编码器保持冻结；如需训练 Qwen3 LoRA，请使用支持该功能的 Kohya 入口。</p>
         </component>
         <Krea2ComponentsPanel v-if="isKrea2" :setup="details.krea2_components" :disabled="componentBusy || !desktop" :version-pending="componentVersionPending" @configure="requestAction(modelAction)" @select-encoder="requestAction('krea2_encoder:' + $event)" @component="(key, action) => requestAction('krea2_component:' + key + ':' + action)" />
         <section v-if="mode === 'moss_fz'" class="engine-card">
@@ -342,11 +352,12 @@ const isAmdGpu = computed(() => String(props.details.gpu_vendor || '').toLowerCa
           <div v-for="item in details.moss_components?.items || []" :key="item.key" class="zimage-component-row">
             <span>{{ item.label }}</span><small :title="item.path">{{ item.validation_error || (item.present ? item.path : '未准备') }}</small>
           </div>
-          <label class="engine-check"><input v-model="draft.moss_train_sft" type="checkbox" @change="markParam('moss_train_sft')" />使用 SFT 底模训练 LoRA（需要 Fizgig v8.9.6 和 SFT BF16 底模）</label>
+          <label class="engine-field"><span>训练底模</span><select v-model="mossTrainingBase" class="engine-select"><option value="base">原版 Base</option><option value="heal">Heal 修复版 Base</option><option value="sft">SFT（需要 Fizgig v8.9.6）</option></select></label>
+          <p v-if="mossTrainingBase === 'heal'" class="engine-hint">使用 Heal BF16 训练，预览也使用当前 Heal 底模。原有底模与项目保留。</p>
           <label class="engine-field"><span>EMA 权重平滑</span><select v-model="draft.moss_ema" class="engine-select" @change="markParam('moss_ema')"><option value="auto">自动（16 GB 及以下关闭）</option><option value="on">开启（0.98）</option><option value="off">关闭（节省显存）</option></select></label>
           <p class="engine-hint">自动优化器在 16 GB 及以下 NVIDIA 显卡使用 AdamW8bit。断点续训时，自动选项沿用快照的优化器和 EMA；明确修改后需重新训练或追加训练。</p>
           <p class="engine-hint">SFT 训练仅调整注意力层；Base 训练更稳定，建议优先使用 Base。</p>
-          <label class="engine-check"><input v-model="draft.moss_preview_base" type="checkbox" @change="markParam('moss_preview_base')" />使用当前训练底模预览（默认使用 SFT 预览模型）</label>
+          <label v-if="mossTrainingBase !== 'heal'" class="engine-check"><input v-model="draft.moss_preview_base" type="checkbox" @change="markParam('moss_preview_base')" />使用当前训练底模预览（默认使用 SFT 预览模型）</label>
         </section>
         <section v-if="mode === 'zimage_fz'" class="engine-card">
           <header class="engine-card-heading"><div><h2>模型与训练组件</h2><small>Z-Image Turbo · 8 步 / CFG 1</small></div><button class="engine-button compact" type="button" @click="requestAction(modelAction)">配置与下载</button></header>

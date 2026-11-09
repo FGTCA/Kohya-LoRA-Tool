@@ -135,7 +135,7 @@ class MossIntegrationTests(unittest.TestCase):
             bridge = ModernUIBridge(core)
             got = bridge.get_model_downloads('moss_fz','test')
             self.assertTrue(got['ok'])
-            self.assertEqual(len(got['items']),5)
+            self.assertEqual(len(got['items']),6)
             self.assertTrue(all(row['local_select'] for row in got['items']))
             self.assertIn('Base',got['note'])
 
@@ -181,6 +181,7 @@ class MossIntegrationTests(unittest.TestCase):
     def test_new_project_pins_moss_version(self):
         with tempfile.TemporaryDirectory() as root:
             core = core_for(root);core.list_projects.return_value=[];bridge=ModernUIBridge(core)
+            core.inherit_model_paths.side_effect = lambda config: config
             with patch.object(bridge,'_agent_guard',return_value=None),patch.object(bridge,'list_projects',return_value=[]):
                 result=bridge.create_project('new-moss',model_choice={'model':'moss_image','variant':'moss_base','engine':'fizgig'})
             self.assertTrue(result['ok'],result)
@@ -279,6 +280,24 @@ class MossIntegrationTests(unittest.TestCase):
         with patch.object(models, "files", return_value={"dit": "base", "sft_dit": "sft"}):
             self.assertEqual(adapter.models(None, "moss_image", {"moss_train_sft": True})["dit"], "sft")
 
+    def test_heal_resolves_independent_model_and_previews_on_itself(self):
+        config = {'params': {'moss_train_heal':True}, 'moss_models':{'heal_dit':'custom-heal.safetensors'}}
+        with patch.object(models, 'files', return_value={'dit':'base', 'heal_dit':'heal', 'sft_dit':'sft'}):
+            self.assertEqual(adapter.models(None, 'moss_image', config)['dit'], 'heal')
+        self.assertTrue(models.preview_training(config))
+        with self.assertRaises(ValueError):
+            models.training_key({'moss_train_heal':True, 'moss_train_sft':True})
+        cmd = self.run_adapter(extra={'moss_train_heal':True})
+        self.assertNotIn('--preview_checkpoint', cmd)
+        self.assertNotIn('lora_sft=1', cmd)
+
+    def test_heal_is_the_only_required_dit_in_heal_mode(self):
+        state = {k: {'present': k in ('heal_dit','te','vae'), 'error':''} for k in models.KEYS}
+        with patch.object(models, 'rows', return_value=state):
+            self.assertEqual(models.missing(None, heal_training=True, preview=True,
+                                           base_preview=models.preview_training({'moss_train_heal':True})), [])
+            self.assertTrue(models.missing(None))
+
     def test_explicit_base_preview_omits_sft_switch(self):
         self.assertNotIn('--preview_checkpoint',self.run_adapter(True))
 
@@ -354,22 +373,31 @@ class MossStructureTests(unittest.TestCase):
             for tensor in header.values():
                 tensor.setdefault('dtype', 'BF16')
             core.MIN_IMAGES = {'moss_fz':15}
+            selected = {k:str(path) for k in ('dit','te','vae')}
+            heal = Path(root) / 'moss_image_heal_bf16.safetensors'
+            heal.write_bytes(b'fixture')
             models._validated.cache_clear()
             with patch.object(bridge, '_classic_training_params', return_value=params), \
                  patch.object(bridge, 'get_mode_workspace', return_value={'engine_ready':True,'missing_models':[]}), \
                  patch.object(bridge, '_training_image_count', return_value=0) as count, \
                  patch('gui.modern_host.moss_missing', return_value=[]), \
-                 patch('gui.modern_host.fizgig_models', return_value={k:str(path) for k in ('dit','te','vae')}), \
+                 patch('gui.modern_host.fizgig_models', return_value=selected), \
                  patch('kohya_core.h3_models._header', return_value=(header, {})):
                 result = bridge._prepare_engine_training('test', {'mode':'moss_fz'})
                 self.assertEqual(count.call_count, 1, result)
-                params['moss_train_sft'] = False
+                params.update(moss_train_sft=False, moss_train_heal=True)
+                selected['dit'] = str(heal)
+                heal_result = bridge._prepare_engine_training('test', {'mode':'moss_fz'})
+                self.assertEqual(count.call_count, 2, heal_result)
+                params['moss_train_heal'] = False
+                selected['dit'] = str(path)
                 base_result = bridge._prepare_engine_training('test', {'mode':'moss_fz'})
                 params.update(moss_train_sft=True, fizgig_version=engine.MOSS_VERSION)
                 old_result = bridge._prepare_engine_training('test', {'mode':'moss_fz'})
             models._validated.cache_clear()
-            self.assertEqual(count.call_count, 1)
+            self.assertEqual(count.call_count, 2)
             self.assertIn('图集只有 0', result['error'])
+            self.assertIn('图集只有 0', heal_result['error'])
             self.assertIn('Base', base_result['error'])
             self.assertIn('v8.9.6', old_result['error'])
 

@@ -162,7 +162,7 @@ except Exception:  # pragma: no cover
 
 APP_NAME = "Kohya-SS LoRA 一键工具（画风 / 人物）"
 # 应用版本号：安装包/窗口标题/关于 共用；发布新包时同步更新这里和 installer.iss
-APP_VERSION = "0.19.26"
+APP_VERSION = "0.19.27"
 
 # ---------- 配色主题（Material 浅色） ----------
 INDIGO = "#5B5FE6"
@@ -10318,7 +10318,7 @@ def gpu_status_text():
 # ---------- 配置导出 / 导入（可分享；不含本机路径与提示词，提示词可选） ----------
 _CFG_PARAM_INT_KEYS = ("rank", "alpha", "repeats", "max_epochs", "resolution", "video_steps", "video_frames", "batch_size", "sample_interval", "sample_seed")
 _CFG_PARAM_FLOAT_KEYS = ("unet_lr", "te_lr")
-_CFG_PARAM_BOOL_KEYS = ("pixai_character", "pixai_copyright", "pixai_style", "strong_bind", "clean_concept", "sample_preview", "compile", "keep_user_captions", "overwrite", "amd_mode", "h3_caption_replace", "h3_sync_trigger", "moss_preview_base", "moss_train_sft")
+_CFG_PARAM_BOOL_KEYS = ("pixai_character", "pixai_copyright", "pixai_style", "strong_bind", "clean_concept", "sample_preview", "compile", "keep_user_captions", "overwrite", "amd_mode", "h3_caption_replace", "h3_sync_trigger", "moss_preview_base", "moss_train_sft", "moss_train_heal")
 _CFG_PARAM_STR_KEYS = ("moss_ema", "pixai_threshold", "fizgig_version", "optimizer", "quant_mode", "blocks_to_swap", "save_every", "crop_ratio", "gc", "fizgig_qwen_preset", "wd14_model", "noise_offset", "min_snr_gamma", "caption_method", "caption_language", "caption_length")
 _CFG_PROMPT_KEYS = ("trigger", "style_caption", "sample_prompt", "global_pos", "global_neg")
 _CFG_AT_LABEL_TO_KEY = {v: k for k, v in AT_SUB_LABELS.items()}
@@ -12935,7 +12935,7 @@ def write_params_report(mode, params, output_name, extra=None, out_dir=None):
         "训练分辨率      : %s" % reso_txt,
         "rank / alpha    : %s / %s" % (_eff("rank", _rv(params.get("rank"))), _eff("alpha", _rv(params.get("alpha")))),
         "学习率          : %s" % _eff("unet_lr", _rv(params.get("unet_lr"))),
-        "文本编码器学习率: %s" % (_eff("te_lr", _rv(params.get("te_lr"))) if mode in ("style", "character", "concept") and _eff("train_text_encoder", params.get("train_text_encoder", True)) and base != "anima" else "不参与训练"),
+        "文本编码器学习率: %s" % (_eff("te_lr", _rv(params.get("te_lr"))) if mode in ("style", "character", "concept") and _eff("train_text_encoder", params.get("train_text_encoder", True)) else "不参与训练"),
         "学习率计划      : %s" % _eff("lr_scheduler", "由引擎决定，未记录"),
         "学习率预热      : %s" % _eff("lr_warmup_steps", "由引擎决定，未记录"),
         "优化器          : %s" % (_eff("optimizer") or _rv(params.get("optimizer"))),
@@ -14332,6 +14332,15 @@ def train(logf=print, base_model=None, mode="style", params=None, vram_gb=None, 
     te_lr = params.get("te_lr", 1.5e-4)
     epochs = params.get("max_epochs", 8)
     train_te = params.get("train_text_encoder", True)
+    text_encoder_cli = []
+    if family == "anima":
+        from kohya_core.anima_training import text_encoder_args
+        text_encoder_cli = text_encoder_args(params, kdir)
+        if train_te and resume_from:
+            from pathlib import Path
+            states = list(Path(resume_from).glob("model*.safetensors"))
+            if not any(any("lora_te" in key for key in _safetensors_keys(str(state))) for state in states):
+                raise RuntimeError("当前续训快照未检测到 Qwen3 LoRA 权重。启用文本编码器训练请新建训练，或使用包含文本编码器权重的完整快照。")
     gc_on = decide_gradient_checkpointing(params.get("gc", "自动"), vram_gb)
     use_xformers = bool(params.get("use_xformers", False))
     # AdamW8bit 需要 bitsandbytes：缺失自动补装（失败仅降级不中断；AMD 兼容模式不用 bnb，跳过）
@@ -14377,8 +14386,8 @@ def train(logf=print, base_model=None, mode="style", params=None, vram_gb=None, 
     # 上面的 epoch 自动约束、RDNA2→fp16、SD 质量增强等覆写必须反映出来，
     # 否则用户看到的还是自己填的数，却不知道实际跑的已经是另一个。
     _record_effective(engine="kohya (sd-scripts)", rank=params.get("rank"), alpha=params.get("alpha"),
-                      unet_lr=unet_lr, te_lr=te_lr if train_te and family != "anima" else "不参与训练",
-                      train_text_encoder=train_te and family != "anima", lr_scheduler="cosine", lr_warmup_steps=120,
+                      unet_lr=unet_lr, te_lr=te_lr if train_te else "不参与训练",
+                      train_text_encoder=train_te, lr_scheduler="cosine", lr_warmup_steps=120,
                       repeats=params.get("repeats"), epochs=epochs,
                       resolution=params.get("resolution"), optimizer=optimizer_type,
                       total_steps=total_steps, mixed_precision=mixed,
@@ -14454,8 +14463,7 @@ def train(logf=print, base_model=None, mode="style", params=None, vram_gb=None, 
             cmd.append("--v_parameterization")
             logf("[训练] 检测到 v-prediction 底模（文件名含 vPred）：已自动加 --v_parameterization"
                  "（不加会按 epsilon 采样，预览图会是噪点）")
-    if not train_te or family == "anima":
-        # FLUX/Anima 默认只训练 DiT 部分（Anima 的 Qwen3 文本编码器始终冻结）
+    if not train_te:
         cmd.append("--network_train_unet_only")
     if family == "flux":
         clip_l, t5xxl, ae = find_flux_components(base_model)
@@ -14487,12 +14495,12 @@ def train(logf=print, base_model=None, mode="style", params=None, vram_gb=None, 
             cmd += ["--no_half_vae"]
         # 8~12G 显存：把 DiT 层搬到内存省显存（Anima 不支持 fp8，只能用 blocks_to_swap），
         # 否则 1024px 下 2B DiT + Qwen3 + 优化器超出 8G 显存 → 系统换页 → 每步 100+ 秒。
-        # 文本编码器始终冻结 → 缓存其输出，省掉每步的前向计算。
+        # 文本编码器冻结时缓存输出；训练 Qwen3 LoRA 时必须保留计算图。
         if vram_gb is None or vram_gb < 12:
             cmd += ["--blocks_to_swap=16"]
         elif vram_gb < 16:
             cmd += ["--blocks_to_swap=8"]
-        cmd.append("--cache_text_encoder_outputs")
+        cmd.extend(text_encoder_cli)
     cmd += [
         f"--optimizer_type={optimizer_type}", "--lr_scheduler=cosine", "--lr_warmup_steps=120",
         f"--max_train_epochs={epochs}",
@@ -14569,7 +14577,7 @@ def train(logf=print, base_model=None, mode="style", params=None, vram_gb=None, 
 
     logf(f"[训练] 底模: {base_model}（{BASE_TYPE_LABELS.get(base_type, base_type)}）")
     logf(f"[训练] 模式: {MODE_LABELS.get(mode, mode)} | 脚本: {script} | 分辨率: {resolution}px")
-    logf(f"[训练] LoRA 参数: dim={rank}, alpha={alpha}, lr={unet_lr}, te_lr={te_lr if train_te and family != 'anima' else '不参与训练'}, epochs={epochs}, repeats={params.get('repeats', 5)}")
+    logf(f"[训练] LoRA 参数: dim={rank}, alpha={alpha}, lr={unet_lr}, te_lr={te_lr if train_te else '不参与训练'}, epochs={epochs}, repeats={params.get('repeats', 5)}")
     logf(f"[训练] batch={batch_size} | 混合精度={mixed} | 注意力: {'xformers' if use_xformers else 'sdpa'} | 梯度检查点: {'开' if gc_on else '关'}"
          + (f" | torch.compile: {'开' if _sd_compile_ok else '关'}" if family == "sd" else "")
          + (f"（显存 {vram_gb:.1f}GB 智能适配）" if vram_gb else ""))

@@ -14,7 +14,7 @@ __all__ = [
     "get_kohya_dir", "base_models_dir", "data_dir", "data_sub", "_sanitize_dirname",
     "_settings_path", "save_data_setting",
     "dataset_train_dir", "projects_dir", "_project_path", "list_projects",
-    "load_project", "save_project", "delete_project", "rename_project", "default_project_name",
+    "load_project", "save_project", "inherit_model_paths", "delete_project", "rename_project", "default_project_name",
     "project_data_dir", "project_output_dir", "dir_stats", "delete_project_data",
     "find_orphan_project_dirs", "delete_orphan_project_dirs",
 ]
@@ -353,10 +353,26 @@ def save_project(name, data):
         data["created"] = data["updated"]
     try:
         data["schema_version"] = 1
-        atomic_json_write(_project_path(name), data, backup=True)
+        project_file = _project_path(name)
+        with STORAGE_LOCK:
+            previous = _read_project_file(project_file)
+            atomic_json_write(project_file, data, backup=True)
+            try:
+                from .recent_models import remember
+                remember(project_file, data, previous)
+            except (OSError, ValueError) as exc:
+                import logging
+                logging.getLogger(__name__).warning("模型路径记忆保存失败：%s", exc)
         return True
     except Exception:
         return False
+
+
+def inherit_model_paths(config):
+    from .recent_models import inherit
+    directories = list(dict.fromkeys([projects_dir(), *(
+        os.path.join(root, 'projects') for root in _known_data_roots())]))
+    return inherit(directories, config)
 
 def delete_project(name):
     """删除项目文件。"""

@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 
 PROJECT_KEY = "moss_models"
-KEYS = ("dit", "sft_dit", "te", "vae", "preview_checkpoint")
+KEYS = ("dit", "sft_dit", "heal_dit", "te", "vae", "preview_checkpoint")
 REQUIRED = ("dit", "te", "vae")
 REPO = "Comfy-Org/MOSS-Image"
 REVISION = "f28da8f93449c16cfa7efa07dcd1303a1c0c44d1"
@@ -25,6 +25,8 @@ LINKS = {
                   "diffusion_models/moss_image_base_bf16.safetensors"),
     "sft_dit": _entry("moss_image_sft_bf16.safetensors", "MOSS-Image SFT 训练底模 BF16（10.2 GB）", REPO,
                       "diffusion_models/moss_image_sft_bf16.safetensors"),
+    "heal_dit": _entry("moss_image_heal_bf16.safetensors", "MOSS-Image Heal 修复版 Base BF16（10.2 GB）", "KBlueLeaf/MOSS-Image-heal",
+                       "comfyui/moss_image_heal_bf16.safetensors"),
     "te": _entry("qwen3.5_9b_bf16.safetensors", "Qwen3.5-9B BF16 文本编码器（19.3 GB）", "Comfy-Org/Qwen3.5",
                  "text_encoders/qwen3.5_9b_bf16.safetensors"),
     "vae": _entry("flux2-vae_small.safetensors", "FLUX.2 小型 VAE（0.25 GB）", REPO,
@@ -72,14 +74,14 @@ def _validated(identities, kind, allow_quant=False):
     formats = {normalize(k): v for k, v in formats.items()}
     def shape(key):
         return tensors.get(key, {}).get("shape")
-    if kind in ("dit", "sft_dit", "preview_checkpoint"):
+    if kind in ("dit", "heal_dit", "sft_dit", "preview_checkpoint"):
         if shape("video_embedder.weight") != [3072, 128] or shape("final_linear_video.weight") != [128, 3072] or shape("text_embedder.proj.weight") != [3072, 4096]:
             raise ValueError("请选择 MOSS-Image 5B DiT，文本编码器或其他模型不能作为底模。")
         for i in range(42):
             if shape(f"layers.{i}.proj.qkv.weight") != [9216, 3072] and not all(shape(f"layers.{i}.proj.{part}.weight") == [3072, 3072] for part in ("q", "k", "v")):
                 raise ValueError("MOSS-Image 底模需要完整的 42 层权重。")
-        if kind in ("dit", "sft_dit"):
-            if kind == "dit" and any("sft" in Path(item[0]).stem.lower() for item in identities):
+        if kind in ("dit", "heal_dit", "sft_dit"):
+            if kind in ("dit", "heal_dit") and any("sft" in Path(item[0]).stem.lower() for item in identities):
                 raise ValueError("SFT 用于预览和出图；训练请选择 MOSS-Image Base。")
             if formats or any(v.get("dtype") not in ("BF16", "F16", "F32") for k, v in tensors.items() if k.endswith("weight") and len(v.get("shape", [])) >= 2):
                 raise ValueError("训练底模请选择 BF16 / FP16 浮点模型，训练精度由引擎设置。")
@@ -174,8 +176,10 @@ def files(core, selection=None, allow_quant=False):
     return {key: row["path"] if row["present"] else None for key, row in rows(core, selection, allow_quant=allow_quant).items()}
 
 
-def missing(core, selection=None, preview=False, base_preview=False, allow_quant=False, sft_training=False):
-    required = (("sft_dit", "te", "vae") if sft_training else REQUIRED)
+def missing(core, selection=None, preview=False, base_preview=False, allow_quant=False, sft_training=False, heal_training=False):
+    if sft_training and heal_training:
+        raise ValueError("SFT 与 Heal 训练底模只能选择一个。")
+    required = (("heal_dit" if heal_training else "sft_dit", "te", "vae") if sft_training or heal_training else REQUIRED)
     if preview and not base_preview:
         required = (*required, "preview_checkpoint")
     return [row["error"] or "缺少 " + LINKS[key][1] for key, row in rows(core, selection, allow_quant=allow_quant).items()
@@ -206,3 +210,18 @@ def training_options(params, vram_gb, vendor, previous=None):
     else:
         decay = 0.0 if ema == "off" or (ema == "auto" and small) else .98
     return optimizer, decay
+
+
+def training_key(config=None):
+    config = config or {}
+    values = config.get("params") if isinstance(config.get("params"), dict) else config
+    sft, heal = bool(values.get("moss_train_sft")), bool(values.get("moss_train_heal"))
+    if sft and heal:
+        raise ValueError("SFT 与 Heal 训练底模只能选择一个。")
+    return "heal_dit" if heal else "sft_dit" if sft else "dit"
+
+
+def preview_training(config=None):
+    config = config or {}
+    values = config.get("params") if isinstance(config.get("params"), dict) else config
+    return training_key(config) == "heal_dit" or bool(values.get("moss_preview_base"))

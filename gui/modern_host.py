@@ -27,7 +27,7 @@ from kohya_core.fizgig_engine import runtime as fizgig_runtime, source_version a
 from kohya_core.fizgig_adapter import FAMILIES as FIZGIG_FAMILIES, models as fizgig_models, missing as fizgig_missing, _validate as validate_fizgig_models
 from kohya_core.qwen21_models import settings as qwen21_settings, rows as qwen21_rows, files as qwen21_files, missing as qwen21_missing, validate as validate_qwen21_component
 from kohya_core.zimage_fizgig import settings as zimage_fz_settings, rows as zimage_fz_rows, validate as validate_zimage_fz_component, files as zimage_fz_files, models_dir as zimage_fz_models_dir
-from kohya_core.moss_models import settings as moss_settings, rows as moss_rows, validate as validate_moss_component, files as moss_files, models_dir as moss_models_dir, missing as moss_missing, quantized_encoder_supported as moss_quantized
+from kohya_core.moss_models import settings as moss_settings, rows as moss_rows, validate as validate_moss_component, files as moss_files, models_dir as moss_models_dir, missing as moss_missing, quantized_encoder_supported as moss_quantized, training_key as moss_training_key, preview_training as moss_preview_training
 from kohya_core.h3_models import settings as h3_settings, rows as h3_rows, validate as validate_h3_component, validate_selected as validate_h3_selected, training_precision as h3_training_precision, required_keys as h3_required_keys, validate_download as validate_h3_download
 from kohya_core.krea2_models import encoder_state as krea2_encoder_state, CHOICES as KREA2_ENCODER_CHOICES, settings as krea2_settings, rows as krea2_rows, files as krea2_files, missing as krea2_missing, encoder_key as krea2_encoder_key, change as change_krea2_selection, validate as validate_krea2_component, validate_selected as validate_krea2_selected
 from kohya_core.zimage_models import settings as zimage_settings, discover as zimage_components, validate_selection as validate_zimage_selection, missing as zimage_missing
@@ -67,7 +67,7 @@ _MODERN_IMPORT_EXTRA_PARAMS = {
     "wd14_model", "overwrite", "keep_user_captions", "amd_mode", "fizgig_qwen_preset",
     "batch_size", "gc", "sample_prompt", "sample_seed", "global_pos", "global_neg",
     "caption_method", "caption_language", "caption_length",
-    "h3_caption_replace", "h3_sync_trigger", "moss_preview_base", "moss_train_sft", "moss_ema",
+    "h3_caption_replace", "h3_sync_trigger", "moss_preview_base", "moss_train_sft", "moss_train_heal", "moss_ema",
     "mask_mode", "mask_floor", "mask_overwrite_auto", "mask_source",
 }
 
@@ -635,7 +635,7 @@ class ModernUIBridge(LoRAWorkbenchBridge):
     def _model_download_spec(self, mode, project_name=""):
         mode = str(mode or "")
         specs = {
-            "moss_fz": ("MOSS-Image 训练组件", "可选择 Base / SFT 训练底模", "MOSS_MODEL_LINKS", "moss_models_dir", "moss_model_files", {"dit", "te", "vae"}),
+            "moss_fz": ("MOSS-Image 训练组件", "可选择 Base / Heal / SFT 训练底模", "MOSS_MODEL_LINKS", "moss_models_dir", "moss_model_files", {"dit", "te", "vae"}),
             "zimage_fz": ("Z-Image Turbo 训练组件", "本地文件与按需下载", "ZIMAGE_FZ_MODEL_LINKS", "zimage_fz_models_dir", "zimage_fz_model_files", {"dit", "te", "vae", "training_adapter"}),
             "anima_fz": ("Anima 模型", "Fizgig 标准 28 层 Anima 组件", "ANIMA_FZ_MODEL_LINKS", "anima_fz_models_dir", "anima_fz_model_files", {"dit", "te", "vae"}),
             "sdxl_fz": ("SDXL 模型", "完整 SDXL 底模；已有第三方底模可直接选择", "SDXL_FZ_MODEL_LINKS", "sdxl_fz_models_dir", "sdxl_fz_model_files", {"dit"}),
@@ -682,10 +682,9 @@ class ModernUIBridge(LoRAWorkbenchBridge):
             required.add(krea2_encoder_key(existing, selection))
         if mode == "moss_fz":
             params = self._classic_training_params(config or {"mode": mode}, project_name)
-            if params.get("moss_train_sft"):
-                required.discard("dit")
-                required.add("sft_dit")
-            if self.core._sample_preview_enabled(params, self._safe_vram()) and not params.get("moss_preview_base"):
+            required.discard("dit")
+            required.add(moss_training_key(params))
+            if self.core._sample_preview_enabled(params, self._safe_vram()) and not moss_preview_training(params):
                 required.add("preview_checkpoint")
         if mode == "h3_fz":
             media = None
@@ -726,7 +725,7 @@ class ModernUIBridge(LoRAWorkbenchBridge):
             })
         note = ""
         if mode == "moss_fz":
-            note = "选择已有文件或按需下载。训练可选 Base 或 SFT 浮点底模；SFT 预览模型单独配置。小显存文本编码器逐层加载；分片请放在同一目录。"
+            note = "选择已有文件或按需下载。训练可选 Base、Heal 或 SFT 浮点底模；Heal 使用自身预览。小显存文本编码器逐层加载；分片请放在同一目录。"
         elif mode == "zimage_fz":
             note = "Turbo BF16 / FP16 单文件、Qwen3-4B、FLUX.1 VAE 和训练适配器均需准备，可指定已有文件。适配器训练时冻结，预览和成品不包含它。Base 请使用 AI Toolkit 入口。"
         elif mode == "krea2_at":
@@ -2126,7 +2125,7 @@ class ModernUIBridge(LoRAWorkbenchBridge):
     def _execution_summary(self, mode, params, plan):
         """Describe settings actually specified by our entry points without inventing engine defaults."""
         kohya = mode in ("style", "character", "concept")
-        train_te = kohya and params.get("train_text_encoder", True) and params.get("base_type") != "anima"
+        train_te = kohya and params.get("train_text_encoder", True)
         rows = [{"label": "文本编码器训练", "value": "参与训练；起始学习率 %s" % params.get("te_lr") if train_te else "不参与训练；其学习率不生效"}]
         if params.get("initial_lora"):
             rows += [{"label": "初始 LoRA", "value": params["initial_lora"]},
@@ -2250,8 +2249,8 @@ class ModernUIBridge(LoRAWorkbenchBridge):
         if mode == "moss_fz":
             preview_missing = moss_missing(self.core, params.get("moss_models"),
                 preview=self.core._sample_preview_enabled(params, self._safe_vram()),
-                base_preview=bool(params.get("moss_preview_base")), allow_quant=moss_quantized(params),
-                sft_training=bool(params.get("moss_train_sft")))
+                base_preview=moss_preview_training(params), allow_quant=moss_quantized(params),
+                sft_training=bool(params.get("moss_train_sft")), heal_training=bool(params.get("moss_train_heal")))
             if preview_missing:
                 return {"ok": False, "error": "；".join(preview_missing)}
         if mode == "krea2_fz" and params.get("krea2_models"):
@@ -2393,7 +2392,7 @@ class ModernUIBridge(LoRAWorkbenchBridge):
             model_path = str(krea2_files(self.core, params.get("krea2_models"),
                                          allow_fp8=params.get("fizgig_version") in FIZGIG_STANDARD).get("raw") or model_path)
         if mode == "moss_fz":
-            model_path = str(moss_files(self.core, params.get("moss_models"), allow_quant=moss_quantized(params)).get("sft_dit" if params.get("moss_train_sft") else "dit") or model_path)
+            model_path = str(moss_files(self.core, params.get("moss_models"), allow_quant=moss_quantized(params)).get(moss_training_key(params)) or model_path)
         if mode == "qwen21_fz":
             model_path = str(qwen21_files(self.core, params.get("qwen21_fz_models")).get("dit") or model_path)
         if mode == "zimage_fz":
@@ -2725,6 +2724,13 @@ class ModernUIBridge(LoRAWorkbenchBridge):
 
         if base_type == "anima":
             try:
+                from kohya_core.anima_training import text_encoder_args
+                text_encoder_args(params, kdir)
+            except (ValueError, TypeError) as exc:
+                return {"ok": False, "error": str(exc)}
+            if params.get("train_text_encoder", True):
+                warnings.append("本次训练 Anima DiT 与 Qwen3 LoRA，不缓存文本编码器输出，显存与耗时会增加；仅 DiT 的旧快照不能用于此训练范围。")
+            try:
                 components = self.core.anima_component_status()
             except Exception:
                 components = {}
@@ -2742,8 +2748,10 @@ class ModernUIBridge(LoRAWorkbenchBridge):
         resume_path = self._resume_path(project_name, params["mode"], params)
         model_label = os.path.basename(params["base_model"]) or base_label
         training_type = {"character": "人物", "style": "画风", "concept": "概念"}[params["mode"]]
-        target = "仅训练 DiT；Anima 的 Qwen3 文本编码器固定冻结" if base_type == "anima" else (
-            "仅训练 U-Net / DiT，不训练文本编码器" if not params["train_text_encoder"] else "按当前参数训练模型与文本编码器")
+        target = "仅训练 U-Net / DiT，不训练文本编码器" if not params["train_text_encoder"] else (
+            "训练 Anima DiT 与 Qwen3 文本编码器 LoRA" if base_type == "anima" else "按当前参数训练模型与文本编码器")
+        if base_type == "anima" and not params["train_text_encoder"]:
+            target = "仅训练 DiT；Anima 的 Qwen3 文本编码器固定冻结"
         return {
             "ok": True,
             "plan": {
@@ -3350,7 +3358,7 @@ class ModernUIBridge(LoRAWorkbenchBridge):
             quant = list(getattr(self.core, "QUANT_MODE_OPTIONS", {}).get(mode, ()))
             if not quant:
                 allowed.pop("quant_mode", None)
-            if config.get("unet_only") or config.get("base_type") in ("flux", "anima"):
+            if config.get("unet_only") or config.get("base_type") == "flux":
                 allowed.pop("te_lr", None)
             if mode == "qwen21_fz":
                 for key in ("rank", "alpha", "unet_lr"):
@@ -4661,7 +4669,7 @@ class ModernUIBridge(LoRAWorkbenchBridge):
                 if isinstance(raw_params, dict):
                     params = dict(imported_config.get("params") or {})
                     supplemented = 0
-                    bool_params = {"overwrite", "amd_mode", "moss_preview_base", "moss_train_sft"}
+                    bool_params = {"overwrite", "amd_mode", "moss_preview_base", "moss_train_sft", "moss_train_heal"}
                     int_params = {"video_frames"}
                     float_params = {"noise_offset", "min_snr_gamma"}
                     for key in _MODERN_IMPORT_EXTRA_PARAMS:
@@ -4794,6 +4802,10 @@ class ModernUIBridge(LoRAWorkbenchBridge):
             ), None)
             if matching_template:
                 data["template"] = matching_template
+        if not imported_config:
+            inherit_paths = getattr(self.core, "inherit_model_paths", None)
+            if callable(inherit_paths):
+                data = inherit_paths(data)
         if not self.core.save_project(name, data):
             return {"ok": False, "error": "保存项目失败，请检查磁盘空间和写入权限。"}
         if imported_config:

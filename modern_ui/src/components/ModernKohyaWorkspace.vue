@@ -59,7 +59,7 @@ const baseTypeOptions = [
 const currentModeKey = computed(() => trainingType.value === '画风' ? 'style' : trainingType.value === '概念' ? 'concept' : 'character')
 const isAnimaDirect = computed(() => props.desktop && draft.base_type === 'anima')
 const isAmdGpu = computed(() => String(props.details?.gpu_vendor || '').toLowerCase() === 'amd')
-const textEncoderTraining = computed(() => !draft.unet_only && draft.base_type !== 'anima')
+const textEncoderTraining = computed(() => !draft.unet_only)
 const supportsSdQuality = computed(() => ['sd15', 'sdxl'].includes(draft.base_type))
 const supports = (key: string) => Boolean(props.details?.supports?.[key])
 const intervalUnit = (key: 'save_every' | 'sample_interval') => props.details?.interval_units?.[key] === 'epochs' ? '轮' : '步'
@@ -181,7 +181,7 @@ function resetPreset() {
 }
 
 const { profileUndo, profileDefaults, profileSupported, applyProfile, undoProfile } = useTrainingProfiles(
-  draft, dirty, () => ({ mode: currentModeKey.value, defaults: { ...presetFor(), unet_only: ['flux', 'anima'].includes(draft.base_type) }, supported: (key) => key === 'unet_only' ? draft.base_type !== 'anima' : Boolean(props.details?.supports?.[key]) }),
+  draft, dirty, () => ({ mode: currentModeKey.value, defaults: { ...presetFor(), unet_only: ['flux', 'anima'].includes(draft.base_type) }, supported: (key) => key === 'unet_only' ? true : Boolean(props.details?.supports?.[key]) }),
   (message) => emit('notify', message), () => [props.config, draft.base_type, currentModeKey.value],
 )
 
@@ -395,6 +395,7 @@ defineExpose({ hasUnsavedChanges: () => dirty.size > 0, startTraining, guideActi
                 <p v-if="!supportsSdQuality" class="parameter-scope-note">Noise offset 和 Min-SNR 只会传给 SD 1.5 / SDXL 训练；当前底模架构不使用这两项。</p>
                 <button class="kohya-button compact" type="button" :title="legacyTooltips.resetPreset" @click="resetPreset">恢复预设</button>
                 <button class="check-line" :title="legacyTooltips.unetOnly" :class="{ checked: draft.unet_only }" type="button" role="checkbox" :aria-checked="draft.unet_only" @click="draft.unet_only = !draft.unet_only; markRoot('unet_only')"><i></i><span>只训练 UNet / DiT，不训练文本编码器</span></button>
+                <p v-if="draft.base_type === 'anima'" class="parameter-scope-note">取消勾选后训练 Qwen3 LoRA，并关闭文本输出缓存；需要支持该功能的 Kohya 内核，会增加显存与耗时。建议从新训练开始。</p>
                 <button v-if="supports('compile')" class="check-line" :title="legacyTooltips.compile" :class="{ checked: draft.compile }" type="button" role="checkbox" :aria-checked="draft.compile" @click="draft.compile = !draft.compile; markParam('compile')"><i></i><span>启用 torch.compile</span></button>
                 <label v-if="supports('global_pos')" class="kohya-field" :title="legacyTooltips.globalPos"><span>附加全局提示词（正向）</span><input v-model="draft.global_pos" class="kohya-input" @input="markRoot('global_pos')" /></label>
                 <label v-if="supports('global_neg')" class="kohya-field" :title="legacyTooltips.globalNeg"><span>附加全局提示词（负向）</span><input v-model="draft.global_neg" class="kohya-input" @input="markRoot('global_neg')" /></label>

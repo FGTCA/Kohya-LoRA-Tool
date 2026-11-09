@@ -2339,11 +2339,15 @@ class App:
                 self._set_param_value(k, v)
             self._refresh_preset_summary()
             # 导入配置：完全覆盖模板/预设（模式/底模/参数）
-            if getattr(self, "_pending_import_config", None):
+            importing_config = bool(getattr(self, "_pending_import_config", None))
+            if importing_config:
                 self._apply_imported_config(self._pending_import_config)
                 self._pending_import_config = None
                 self._log("[配置] 已应用导入的配置（新建项目参数已按导入覆盖）")
             data = self._collect_project_data(template=tpl_var.get())
+            if not importing_config:
+                data = core.inherit_model_paths(data)
+                self.base_model_var.set(data.get("base_model") or "")
             data["created"] = None  # save 时会自动补
             ok = core.save_project(name, data)
             if not ok:
