@@ -10,12 +10,16 @@ def _user32():
     user.AllowSetForegroundWindow.restype = wintypes.BOOL
     user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
     user.GetWindowThreadProcessId.restype = wintypes.DWORD
-    for name in ('IsWindowVisible', 'IsIconic', 'SetForegroundWindow', 'BringWindowToTop'):
+    for name in ('IsWindowVisible', 'IsWindowEnabled', 'IsIconic', 'SetForegroundWindow', 'BringWindowToTop'):
         method = getattr(user, name)
         method.argtypes = [wintypes.HWND]
         method.restype = wintypes.BOOL
     user.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
     user.ShowWindow.restype = wintypes.BOOL
+    user.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
+    user.GetWindow.restype = wintypes.HWND
+    user.GetLastActivePopup.argtypes = [wintypes.HWND]
+    user.GetLastActivePopup.restype = wintypes.HWND
     return user
 
 
@@ -41,11 +45,20 @@ def raise_process_window(pid):
     user.EnumWindows(callback_type(visit), 0)
     if not windows:
         return False
-    hwnd = windows[0]
+    hwnd = next((window for window in windows if user.IsWindowEnabled(window)), windows[0])
+    active = user.GetLastActivePopup(hwnd)
+    if active and user.IsWindowVisible(active) and user.IsWindowEnabled(active):
+        hwnd = active
+    owner = user.GetWindow(hwnd, 4)  # GW_OWNER: restore a minimized host as well.
+    if owner and user.IsIconic(owner):
+        user.ShowWindow(owner, 9)
     if user.IsIconic(hwnd):
         user.ShowWindow(hwnd, 9)
     user.BringWindowToTop(hwnd)
-    return bool(user.SetForegroundWindow(hwnd))
+    user.SetForegroundWindow(hwnd)
+    # Windows may deny focus stealing even though the visible window was found
+    # and raised. A false result means no window, not a foreground-policy denial.
+    return True
 
 
 def set_window_owner(widget_id, owner_hwnd):

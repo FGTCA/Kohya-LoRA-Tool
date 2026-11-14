@@ -225,6 +225,9 @@ def _run_mainloop_and_destroy(root):
             exists = True
         if exists:
             try:
+                if getattr(root, "tk", None) is not None:
+                    for timer in root.tk.call("after", "info"):
+                        root.after_cancel(timer)
                 root.destroy()
             except tk.TclError:
                 # WM_DELETE_WINDOW may already have destroyed the classic root.
@@ -616,6 +619,27 @@ class App:
                 self._finish_utility_only()
             self.root.after_idle(open_tools)
             return
+        if self._utility_only and initial_action == "label_editor" and initial_project:
+            # The editor needs project data, not a hidden training workspace or GPU probe.
+            self._gpu_info = {}
+            self.log = tk.Text(self.root)
+            self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+            self.root.after(100, self._poll)
+            def open_editor():
+                config = core.load_project(initial_project)
+                if not isinstance(config, dict):
+                    messagebox.showerror("标签编辑器", "项目不存在或配置文件已损坏。")
+                    self._finish_utility_only()
+                    return
+                self.current_project = initial_project
+                self.mode = config.get("mode", "character")
+                self._utility_label_params = dict(config.get("params") or {})
+                self._utility_label_params.update(mode=self.mode, project=initial_project,
+                    trigger=config.get("trigger") or "", raw_dir=config.get("raw_dir") or "")
+                self.cmd_label_editor()
+                self._finish_utility_only()
+            self.root.after_idle(open_editor)
+            return
         try:
             self._gpu_info = core.detect_gpu_info()
         except Exception:
@@ -731,7 +755,8 @@ class App:
         ]
         for candidate in candidates:
             try:
-                if candidate is not None and candidate.winfo_exists():
+                if (candidate is not None and candidate.winfo_exists()
+                        and not candidate.overrideredirect()):
                     return candidate
             except Exception:
                 pass
@@ -744,7 +769,8 @@ class App:
         while pending:
             widget = pending.pop(0)
             try:
-                if widget is not self.root and widget.winfo_toplevel() is widget:
+                if (widget is not self.root and widget.winfo_toplevel() is widget
+                        and not widget.overrideredirect()):
                     return widget
                 pending.extend(widget.winfo_children())
             except Exception:
@@ -6466,6 +6492,8 @@ class App:
 
     # ============ 参数收集 ============
     def _collect_params(self):
+        if getattr(self, "_utility_label_params", None) is not None:
+            return dict(self._utility_label_params)
         _saved_project = core.load_project(self.current_project) if self.current_project else None
         _saved_params = ((_saved_project or {}).get("params") or {})
         _fizgig_version = (_saved_params.get("fizgig_version") or

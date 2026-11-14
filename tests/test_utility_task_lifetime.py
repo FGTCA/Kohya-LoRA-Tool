@@ -146,6 +146,39 @@ class UtilityTaskLifetimeTests(unittest.TestCase):
         finally:
             root.destroy()
 
+    def test_tooltip_does_not_keep_closed_utility_alive(self):
+        import tkinter as tk
+        root = tk.Tk()
+        root.withdraw()
+        try:
+            tooltip = tk.Toplevel(root)
+            tooltip.overrideredirect(True)
+            app = App.__new__(App)
+            app.root = root
+            self.assertIsNone(app._find_utility_popup())
+        finally:
+            root.destroy()
+
+    def test_real_tk_loop_exits_after_popup_close_with_leftover_tooltip(self):
+        import tkinter as tk
+        root = tk.Tk()
+        root.withdraw()
+        app = App.__new__(App)
+        app.root = root
+        app._utility_only = True
+        app._utility_owner = 0
+        app._log = Mock()
+        tooltip = tk.Toplevel(root)
+        tooltip.overrideredirect(True)
+        popup = tk.Toplevel(root)
+        app._utility_popup = popup
+        timed_out = []
+        root.after(2000, lambda: (timed_out.append(True), root.quit()))
+        root.after(30, popup.destroy)
+        app._finish_utility_only()
+        _run_mainloop_and_destroy(root)
+        self.assertFalse(timed_out, 'A closed utility must exit without waiting on a tooltip')
+
     def test_queue_worker_cleanup_survives_queue_popup_close(self):
         app = self.app()
         app._queue_win = None

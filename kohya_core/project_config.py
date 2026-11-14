@@ -178,7 +178,7 @@ def training_params(core, config, project_name):
 
 
 def dataset_images(directory, recursive=False, image_extensions=None):
-    """Match the preprocessor's root-first scan without following image or directory links."""
+    """Match flat or repeats-grouped preprocessing without following directory links."""
     from preprocess import IMAGE_EXTS
     from .loss_masks import is_mask_file
     extensions = set(IMAGE_EXTS if image_extensions is None else image_extensions)
@@ -188,7 +188,9 @@ def dataset_images(directory, recursive=False, image_extensions=None):
     if not root.is_dir():
         raise OSError("图片文件夹不存在。")
     images = [path for path in root.iterdir() if path.is_file() and not linked(path) and path.suffix.lower() in extensions and not is_mask_file(path)]
-    if recursive or not images:
+    grouped = any(path.is_dir() and not linked(path) and re.match(r'^[1-9]\d*[_-].+',path.name)
+                  for path in root.iterdir())
+    if recursive or not images or grouped:
         images = []
         import os
         errors = []

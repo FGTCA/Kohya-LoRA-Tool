@@ -1,7 +1,7 @@
 {
-  "version": "v0.19.27",
+  "version": "v0.19.28",
   "setup_url": "https://modelscope.cn/models/FGtiancai/Kohya-LoRA-Tool/resolve/master/Setup.exe",
   "setup_url_cn": "https://modelscope.cn/models/FGtiancai/Kohya-LoRA-Tool/resolve/master/Setup.exe",
-  "setup_sha256": "1e035db3200073bad2a04435576afa60c9a1130cc6f7557c964c352f0c9182ed",
-  "notes": "安装若被拦截，请保留检测名称和安装日志；未签名提示不能单独证明文件有害，也不能据此认定杀毒检测一定是误报。\n\nv0.19.27 · 模型选择与训练修复（2026-11-09）\n- 新建项目记住同架构、同引擎上次保存的底模及组件路径。\n- 修复 Kohya Anima 文本编码器训练开关不生效的问题，需要支持 Qwen3 LoRA 的内核。\n- 新增 MOSS-Image Heal 可选训练底模，完善模型选择、预检及采样链路。\n\n本次仅更新软件，训练引擎保持不变。"
+  "setup_sha256": "3f6c8aea32153a07c668e253423e2234adc5b0178634e71ced2f03ed2e32c792",
+  "notes": "安装若被拦截，请保留检测名称和安装日志；未签名提示不能单独证明文件有害，也不能据此认定杀毒检测一定是误报。\n\nv0.19.28 · 工具窗口与图集分组（2026-11-15）\n- 修复工具窗口关闭后无法再次打开、窗口未出现却提示已打开的问题。\n- 加快标签编辑器启动，减少不必要的界面构建和环境检测。\n- 预处理保留数字前缀图集分组，接通 Kohya / 当前 Fizgig 的 repeats 加权。\n\n本次仅更新软件，训练引擎保持不变。"
 }

@@ -801,7 +801,7 @@ class ModernTrainingTests(unittest.TestCase):
             self.assertIn("标签编辑器", messages["label_editor"])
             self.assertIn("新版训练页和当前项目会保留", messages["label_editor"])
             self.assertIn("关闭此窗口即可继续操作", messages["label_editor"])
-            self.assertEqual(messages["tools"], "已在单独窗口打开「小工具」；新版训练页保持打开，关闭工具窗口即可返回。")
+            self.assertEqual(messages["tools"], "正在打开「小工具」；新版训练页保持打开。")
             self.assertNotIn("check_update", messages["check_update"])
 
             self.assertEqual(len(launched), len(project_actions) + len(global_actions))

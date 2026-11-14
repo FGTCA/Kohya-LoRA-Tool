@@ -4899,7 +4899,8 @@ class ModernUIBridge(LoRAWorkbenchBridge):
             previous = self._classic_utilities.get(key)
             if previous is not None and previous.poll() is None:
                 allow_foreground(previous.pid)
-                raise_process_window(previous.pid)
+                if not raise_process_window(previous.pid):
+                    raise RuntimeError("工具进程仍在运行，但未找到可唤回的窗口；可能正在启动或处理后台任务，请稍后重试。")
                 return previous
             if getattr(sys, "frozen", False):
                 command = [sys.executable, "--ui=classic", *arguments]
@@ -5132,7 +5133,7 @@ class ModernUIBridge(LoRAWorkbenchBridge):
                 "video_caption_stub": "视频字幕工具",
                 "amd_env": "AMD 环境检查",
             }.get(action, "工具")
-            message = "已在单独窗口打开「%s」的%s；新版训练页和当前项目会保留，关闭此窗口即可继续操作。" % (
+            message = "正在打开「%s」的%s；新版训练页和当前项目会保留，关闭此窗口即可继续操作。" % (
                 project_name, tool_name)
             self._log("[工具] " + message)
             return {"ok": True, "message": message, "log": "[工具] " + message}
@@ -5153,7 +5154,7 @@ class ModernUIBridge(LoRAWorkbenchBridge):
                 self._spawn_classic(*args, "--action", action, "--utility-only")
             except Exception as exc:
                 return {"ok": False, "error": "无法打开底模下载窗口：%s" % exc}
-            message = "已打开「底模下载」窗口；选择要下载的底模即可（新版训练页保持打开）。"
+            message = "正在打开「底模下载」窗口（新版训练页保持打开）。"
             self._log("[工具] " + message)
             return {"ok": True, "message": message, "log": "[工具] " + message}
 
@@ -5170,7 +5171,7 @@ class ModernUIBridge(LoRAWorkbenchBridge):
                 "queue": "训练队列",
                 "env_locations": "环境位置",
             }.get(action, "工具")
-            message = "已在单独窗口打开「%s」；新版训练页保持打开，关闭工具窗口即可返回。" % tool_name
+            message = "正在打开「%s」；新版训练页保持打开。" % tool_name
             self._log("[工具] " + message)
             return {"ok": True, "message": message, "log": "[工具] " + message}
 

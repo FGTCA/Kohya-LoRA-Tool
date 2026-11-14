@@ -2192,7 +2192,71 @@ def _force_utf8_stdio():
             pass
 
 
-def main():
+def _prepare_repeat_groups(args):
+    """Process subsets separately so taggers can keep their existing flat-directory contract."""
+    from pathlib import Path
+    source, output = Path(args.input), Path(args.output)
+    if getattr(args, '_single_subset', False) or not source.is_dir():
+        return False
+    children = sorted(p for p in source.iterdir() if p.is_dir() and not p.is_symlink() and not p.name.startswith('.'))
+    if not any(re.match(r'^[1-9]\d*[_-].+', p.name) for p in children):
+        return False
+    def images(directory):
+        return any(p.is_file() and p.suffix.lower() in IMAGE_EXTS and not is_mask_file(p.name)
+                   for p in directory.iterdir())
+    groups = [(source, output, args.repeats)] if images(source) else []
+    if not groups and output.is_dir() and images(output):
+        raise ValueError('训练副本中已有旧版平铺图片；请新建项目导入分组图集，避免旧副本与分组重复训练。原图未修改。')
+    for directory in children:
+        if any(images(Path(root)) for root, dirs, _ in os.walk(directory)
+               if not any(part.startswith('.') for part in Path(root).relative_to(directory).parts)):
+            match = re.match(r'^([1-9]\d*)[_-].+', directory.name)
+            groups.append((directory, output/directory.name, int(match[1]) if match else args.repeats))
+    if not groups:
+        return False
+    print('[分组] 保留图集分组；数字前缀覆盖本组 repeats，其他图片沿用全局 repeats。')
+    reports, subsets, image_reports = [], [], []
+    for index, (directory, destination, repeats) in enumerate(groups):
+        print(f'[分组] {directory.name}: repeats={repeats}')
+        report = output/'.repeat_reports'/f'{index}.json'
+        report.parent.mkdir(parents=True,exist_ok=True)
+        report.unlink(missing_ok=True)
+        child = argparse.Namespace(**vars(args))
+        child.input, child.output, child.repeats = str(directory), str(destination), repeats
+        child.report, child.no_write_dataset_config, child._single_subset = str(report), True, True
+        main(child)
+        if not report.is_file():
+            raise RuntimeError(f'分组处理未生成报告：{directory.name}；请检查磁盘空间和写入权限。')
+        normalization = destination/'image_normalization.json'
+        if normalization.is_file():
+            image_reports.append(json.loads(normalization.read_text(encoding='utf-8')))
+        if report.is_file():
+            data = json.loads(report.read_text(encoding='utf-8'))
+            reports.append(data)
+            if data.get('ok',0) + data.get('skipped_existing',0):
+                subsets.append((str(destination), repeats))
+    _load_image_io().finish_image_batch(str(output/'image_normalization.json'),
+        total=sum(report.get('total',0) for report in image_reports),
+        recovered=[path for report in image_reports for path in report.get('recovered',[])],
+        errors=[entry for report in image_reports for entry in report.get('errors',[])])
+    if args.report:
+        result = dict(reports[0]) if reports else {}
+        for key in ('total','ok','skipped_existing','duplicates','corrupt','image_recovered',
+                    'too_small','blurry','blurry_warned','blurry_retained','blur_inconclusive','blur_unavailable','failed'):
+            result[key] = sum(report.get(key,0) for report in reports)
+        result['blurry_candidates'] = [entry for report in reports for entry in report.get('blurry_candidates',[])]
+        result.update(input_dir=str(source),output_dir=str(output),image_report=str(output/'image_normalization.json'),subsets=[
+            {'image_dir':directory,'num_repeats':repeats} for directory,repeats in subsets])
+        Path(args.report).parent.mkdir(parents=True,exist_ok=True)
+        Path(args.report).write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding='utf-8')
+    if subsets and not args.no_write_dataset_config:
+        config = args.config_path or str(Path(__file__).resolve().parent/'configs/dataset_config.toml')
+        write_dataset_config(str(output), config, resolution=args.size, subsets=subsets,
+                             reg_dir=args.reg_dir,keep_tokens=args.keep_tokens)
+    return True
+
+
+def main(args=None):
     _force_utf8_stdio()
     parser = argparse.ArgumentParser(
 
@@ -2278,7 +2342,9 @@ def main():
     parser.add_argument("--moss-layout", action="store_true", help="保留 MOSS JSON 描述并同步图片坐标")
     parser.add_argument("--caption-format", choices=("tags", "natural"), default="tags",
                         help="自然语言文本原样同步，跳过关键词清洗、强绑定和兜底")
-    args = parser.parse_args()
+    args = parser.parse_args() if args is None else args
+    if _prepare_repeat_groups(args):
+        return
 
     # ★ 2026-10-02：勾了「保留我已有的标签」⇒ 全程不碰用户自带的 .txt ✓
     #   （不跑 WD14 / 不写兜底 / 不清洗概念标签 / 画风模式优先用自带 ✓）
