@@ -3,6 +3,7 @@ import json
 import sys
 import tempfile
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -34,6 +35,91 @@ class ProjectContractTests(unittest.TestCase):
         for key, value in self.project()['params'].items():
             expected = 2 if key == 'batch_size' else ('\u5f00\u542f' if key == 'gc' else value)
             self.assertEqual(result.get(key), expected, key)
+
+    def test_queue_routes_every_registered_image_mode_and_h3(self):
+        import Kohya一键工具 as core
+
+        expected = {
+            'style': 'train', 'character': 'train', 'concept': 'train',
+            'qwen_image': 'train_at_image', 'zimage': 'train_at_image',
+            'krea2': 'train_krea2', 'krea2_at': 'train_krea2_at', 'krea2_fz': 'train_krea2_fizgig',
+            'flux2': 'train_flux2', 'flux2_fz': 'train_flux2_fizgig',
+            'qwen21_fz': 'train_qwen21_fizgig', 'h3_fz': 'train_h3_fizgig',
+            'anima_fz': 'train_fizgig_lora', 'sdxl_fz': 'train_fizgig_lora',
+            'zimage_fz': 'train_fizgig_lora', 'moss_fz': 'train_fizgig_lora',
+        }
+        self.assertEqual(set(expected), set(core.MODE_LABELS) - {'video'})
+
+        def preprocess(_log, **options):
+            Path(options['report']).write_text('{"ok": 100}', encoding='utf-8')
+
+        with tempfile.TemporaryDirectory() as raw:
+            for mode in (*expected, 'video'):
+                with self.subTest(mode=mode), ExitStack() as stack:
+                    project = dict(self.project(mode), raw_dir=raw)
+                    if mode in ('style', 'character', 'concept'):
+                        project['base_model'] = 'fixture.safetensors'
+                    stack.enter_context(patch.object(paths, 'load_project', return_value=project))
+                    stack.enter_context(patch.object(core, 'detect_vram_gb', return_value=12))
+                    stack.enter_context(patch.object(core, 'check_stop'))
+                    stack.enter_context(patch.object(core, 'export_project_named_lora'))
+                    prepare = stack.enter_context(patch.object(core, 'preprocess', side_effect=preprocess))
+                    prepare_h3 = stack.enter_context(patch.object(core, 'prepare_h3_dataset', return_value={'summary': {'total': 100}}))
+                    trainers = {name: stack.enter_context(patch.object(core, name)) for name in set(expected.values()) | {'train_video'}}
+                    success, message = queue.run_queue_item('example', lambda _line: None)
+                    self.assertEqual(success, mode != 'video', message)
+                    self.assertEqual([name for name, trainer in trainers.items() if trainer.called],
+                                     [expected[mode]] if mode != 'video' else [])
+                    if mode == 'video':
+                        prepare.assert_not_called()
+                        prepare_h3.assert_not_called()
+                        continue
+                    call = trainers[expected[mode]].call_args.kwargs
+                    self.assertEqual(call['mode'], mode)
+                    if mode == 'h3_fz':
+                        prepare.assert_not_called()
+                        prepare_h3.assert_called_once()
+                        self.assertEqual(call['params']['train_data_dir'], raw)
+                    else:
+                        prepare_h3.assert_not_called()
+                        self.assertEqual(prepare.call_args.kwargs['dataset_mode'], 'style' if mode == 'style' else 'character')
+                        self.assertTrue(prepare.call_args.kwargs['keep_user_captions'])
+
+    def test_queue_multi_character_uses_role_directories_and_checks_processed_count(self):
+        import Kohya一键工具 as core
+
+        with tempfile.TemporaryDirectory() as raw:
+            project = dict(self.project('moss_fz'), training_kind='multi_character', multi_character={
+                'roles': [{'id': 'a', 'directory': raw, 'trigger': 'role_a'},
+                          {'id': 'b', 'directory': raw, 'trigger': 'role_b'}],
+            })
+            project['params']['fizgig_version'] = 'v8.9.6'
+
+            def preprocess(_log, **options):
+                self.assertEqual(options['input_dir'], raw)
+                self.assertEqual(len(options['multi_character']['roles']), 2)
+                Path(options['report']).write_text('{"ok": 0}', encoding='utf-8')
+
+            with patch.object(paths, 'load_project', return_value=project), \
+                    patch.object(core, 'check_stop'), patch.object(core, 'preprocess', side_effect=preprocess), \
+                    patch.object(core, 'train_fizgig_lora') as trainer:
+                success, message = queue.run_queue_item('example', lambda _line: None)
+            self.assertFalse(success)
+            self.assertIn('0 个可用样本', message)
+            trainer.assert_not_called()
+
+    def test_queue_slider_uses_its_own_training_without_image_preprocessing(self):
+        import Kohya一键工具 as core
+        from kohya_core import slider_training
+
+        project = dict(self.project('anima_fz'), base_type='anima', training_kind='slider')
+        with patch.object(paths, 'load_project', return_value=project), \
+                patch.object(core, 'load_project', return_value=project), patch.object(core, 'check_stop'), \
+                patch.object(core, 'preprocess') as preprocess, patch.object(slider_training, 'train') as train:
+            success, message = queue.run_queue_item('example', print)
+        self.assertTrue(success, message)
+        train.assert_called_once_with(core, project, 'example', print)
+        preprocess.assert_not_called()
 
     def test_all_modern_training_paths_preserve_user_captions(self):
         bridge = ModernUIBridge(contract_core())

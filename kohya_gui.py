@@ -10025,11 +10025,11 @@ class LabelEditorWindow:
         self.caption.pack(fill="both", expand=True, padx=12, pady=(0, 6))
         self.caption.bind("<KeyRelease>", self._mark_dirty)
         # 当前标签的中文对照（只读）。**绝不参与保存** —— .txt 里永远只有英文标签。
-        self.zh_var = tk.StringVar()
-        self.zh_label = ctk.CTkLabel(right, textvariable=self.zh_var, font=ui_font(FONT_HINT), text_color=SUB,
-                                     anchor="w", justify="left", wraplength=720)
-        self.zh_label.pack(anchor="w", fill="x", padx=12, pady=(0, 4))
+        self.zh_text = ctk.CTkTextbox(right, height=68, fg_color=CARD2, text_color=SUB,
+                                      border_width=1, border_color=BORDER, font=ui_font(FONT_HINT),
+                                      wrap="word", state="disabled")
         save_row = ctk.CTkFrame(right, fg_color="transparent"); save_row.pack(fill="x", padx=12, pady=(0, 10))
+        self._caption_save_row = save_row
         self.btn_save_one = ctk.CTkButton(save_row, text="💾 保存当前标签", width=136, height=30, fg_color=CARD2,
                                           hover_color="#343a46", border_width=1, border_color=BORDER,
                                           text_color=TXT, corner_radius=6, font=ui_font(FONT_BODY),
@@ -10328,10 +10328,16 @@ class LabelEditorWindow:
                         shown.append(f"{t} / {zh}")
         except Exception:
             shown = []
+        self.zh_text.configure(state="normal")
+        self.zh_text.delete("1.0", "end")
         if shown:
-            self.zh_var.set("中文对照：" + "　".join(shown[:12]) + ("…" if len(shown) > 12 else ""))
+            self.zh_text.insert("1.0", "中文对照：" + "　".join(shown))
+        self.zh_text.configure(state="disabled")
+        self.zh_text.yview_moveto(0)
+        if shown:
+            self.zh_text.pack(before=self._caption_save_row, fill="x", padx=12, pady=(0, 4))
         else:
-            self.zh_var.set("")
+            self.zh_text.pack_forget()
 
     # ---------- 撤销 ----------
     # 撤销栈上限：每项只存被改到的 .txt 原文（通常几十 KB），30 步足够，

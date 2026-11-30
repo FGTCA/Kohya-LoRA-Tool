@@ -32,7 +32,7 @@ from kohya_core.h3_models import settings as h3_settings, rows as h3_rows, valid
 from kohya_core.krea2_models import encoder_state as krea2_encoder_state, CHOICES as KREA2_ENCODER_CHOICES, settings as krea2_settings, rows as krea2_rows, files as krea2_files, missing as krea2_missing, encoder_key as krea2_encoder_key, change as change_krea2_selection, validate as validate_krea2_component, validate_selected as validate_krea2_selected
 from kohya_core.zimage_models import settings as zimage_settings, discover as zimage_components, validate_selection as validate_zimage_selection, missing as zimage_missing
 from kohya_core import loss_masks
-from kohya_core.project_config import WORKSPACE_PARAM_KEYS, BOOL_PARAM_KEYS, training_params, caption_summary, dataset_images, read_caption, normalize_batch_size, normalize_gradient_checkpointing
+from kohya_core.project_config import WORKSPACE_PARAM_KEYS, BOOL_PARAM_KEYS, training_params, caption_summary, dataset_images, read_caption, normalize_batch_size, normalize_gradient_checkpointing, image_preprocess_options, run_training
 
 try:
     from model_downloader import ModelDownloader
@@ -1611,78 +1611,21 @@ class ModernUIBridge(LoRAWorkbenchBridge):
             return {'ok': False, 'error': str(exc)}
 
     def _prepare_loss_masks(self, task_id, params):
-        kind, _floor = loss_masks.settings(params)
-        if kind == 'off': return None
-        root = Path(self.core.dataset_train_dir('character', params['project'])).resolve()
-        source = loss_masks.source_type(params)
-        specification = loss_masks.model_spec(source)
         def log(line):
             self._task_log(task_id, line)
             match = re.search(r'\[学习区域\] (\d+)/(\d+)', str(line))
             with self._task_lock:
                 if self._task and self._task.get('id') == task_id:
                     self._task.update(message='正在准备学习区域…', detail=str(line))
-                    if match: self._task['progress'] = int(match[1]) / max(1, int(match[2]))
-        log('[学习区域] 正在检查已有文件，准备学习区域。')
-        record = fizgig_runtime(self.core, params['fizgig_version'])
-        reviewed = loss_masks.report(root, self.core.check_stop, kind=kind, source=source)
-        need_auto = kind != 'existing' and (bool(reviewed['issues']) or bool(params.get('mask_overwrite_auto')))
-        if not need_auto:
-            log('[学习区域] 已有区域可用，直接进入检查，不下载自动分割模型。')
-        if need_auto:
-            if source == 'anime' and kind != 'person':
-                raise ValueError('二次元自动模型只支持人物整体；脸部与头发请手绘，或先把学习重点改为人物整体。')
-            if not Path(record['python']).is_file() or fizgig_source_version(record['source']) != FIZGIG_TARGET:
-                raise ValueError('请先配置此项目的 Fizgig v8.9.6 环境，再生成学习区域。')
-            from kohya_core.fizgig_engine import _env
-            env = _env(self.core, record)
-            probe = subprocess.run([record['python'], '-c', 'import ' + specification['dependency']],
-                                   env=env, capture_output=True, timeout=60, creationflags=0x08000000 if os.name == 'nt' else 0)
-            self.core.check_stop()
-            if probe.returncode:
-                log('[学习区域] 准备 CPU 分割依赖 %s；不重新安装 PyTorch。' % specification['dependency'])
-                # Keep the engine numpy version; the optional CPU dependency must not upgrade training packages.
-                constraints = Path(self.core.data_sub('cache', 'loss_masks')) / 'constraints.txt'
-                constraints.parent.mkdir(parents=True, exist_ok=True)
-                numpy_version = subprocess.run([record['python'], '-c', 'import importlib.metadata as m; print(m.version("numpy"))'], env=env, capture_output=True, text=True, timeout=60, creationflags=0x08000000 if os.name == 'nt' else 0)
-                if numpy_version.returncode: raise RuntimeError('引擎缺少 numpy，请先修复训练环境。')
-                constraints.write_text('numpy==' + numpy_version.stdout.strip() + '\n', encoding='utf-8')
-                command = [record['python'], '-m', 'pip', 'install', '--retries', '3', '--timeout', '60',
-                           '--index-url', 'https://mirrors.ustc.edu.cn/pypi/simple/', '-c', str(constraints), specification['package']]
-                if self.core.run_stream(command, env=env, logf=log): raise RuntimeError('CPU 分割依赖安装失败；请查看日志后重试。')
-            model = Path(self.core.data_sub('models', 'loss_masks')) / specification['name']
-            model.parent.mkdir(parents=True, exist_ok=True)
-            if not model.is_file() or loss_masks.digest(model) != specification['sha256']:
-                if model.exists(): model.rename(model.with_name(model.name + '.invalid_' + str(time.time_ns())))
-                log('[学习区域] 下载 %s 模型（约 %s），完成后校验 SHA256。' % (specification['label'], specification['size']))
-                # Overseas host: honor the user's system proxy first. A failed
-                # proxy gets one bounded direct fallback; preserve resumable data.
-                downloaded = False
-                for direct in (False, True):
-                    self.core.check_stop()
-                    log('[学习区域] ' + ('按系统网络设置下载。' if not direct else '系统网络下载未成功，尝试直连。'))
-                    complete = self.core._download_with_resume(specification['url'], str(model), log, direct=direct, quick_fail=True)
-                    self.core.check_stop()
-                    if complete and model.is_file():
-                        if loss_masks.digest(model) == specification['sha256']:
-                            downloaded = True
-                            break
-                        model.rename(model.with_name(model.name + '.invalid_' + str(time.time_ns())))
-                        log('[学习区域] 文件校验不符，已隔离，尝试下一条网络路径。')
-                if not downloaded:
-                    raise RuntimeError('自动分割模型下载失败（网络不可达或文件校验失败）。已下载的分片保留；可以重试、选择本地分割模型，或打开遮罩编辑器直接手绘。')
-            from kohya_core.worker_files import ensure_worker_files
-            ensure_worker_files(self.core.KIT_DIR, log)
-            command = [record['python'], str(Path(self.core.KIT_DIR) / 'kohya_core/loss_mask_worker.py'),
-                       '--root', str(root), '--source', record['source'], '--model', str(model), '--kind', kind, '--mask-source', source]
-            if params.get('mask_overwrite_auto'): command += ['--overwrite-auto']
-            if self.core.run_stream(command, env=env, logf=log): raise RuntimeError('学习区域生成失败；已完成结果保留，请查看日志。')
-        self.core.check_stop()
-        result = loss_masks.report(root, self.core.check_stop, kind=kind, source=source)
-        log('[学习区域] 格式检查通过 %d/%d，%d 张需要检查；排除 %d，明确整图学习 %d。' % (result['valid'], result['total'], result['issues'], result['excluded'], result['unmasked']))
-        with self._task_lock:
-            if self._task and self._task.get('id') == task_id:
-                self._task.update(dataset_directory=str(root), mask_mode=kind, mask_source=source, mask_report={k: v for k, v in result.items() if k != 'rows'})
+                    if match:
+                        self._task['progress'] = int(match[1]) / max(1, int(match[2]))
+        result = loss_masks.prepare_training_masks(self.core, params, log)
+        if result is not None:
+            with self._task_lock:
+                if self._task and self._task.get('id') == task_id:
+                    self._task.update(dataset_directory=str(Path(self.core.dataset_train_dir('character', params['project'])).resolve()),
+                                      mask_mode=loss_masks.settings(params)[0], mask_source=loss_masks.source_type(params),
+                                      mask_report={k: v for k, v in result.items() if k != 'rows'})
         return result
 
     def inspect_mask_dataset(self, project_name):
@@ -2928,28 +2871,8 @@ class ModernUIBridge(LoRAWorkbenchBridge):
                     report = self.core.prepare_h3_dataset(params, lambda line: self._task_log(task_id, line), report=report_path)
                     processed_count = int(report["summary"].get("total", 0))
                 else:
-                    is_kohya = params["mode"] in ("character", "style", "concept")
-                    preprocess_mode = self.core.preprocess_mode(params["mode"], params["at_sub_mode"])
-                    preprocess_args = {
-                        "input_dir": params["raw_dir"], "size": params["resolution"],
-                        "mode": preprocess_mode, "trigger": params["trigger"],
-                        "reg_dir": params["reg_dir"], "repeats": params["repeats"],
-                        "dedup": True, "wd14": True, "square_crop": False,
-                        "crop_ratio": params["crop_ratio"], "wd14_model": params["wd14_model"], "pixai_options": params,
-                        "min_size": 256, "blur_threshold": 30.0, "report": report_path,
-                        "keep_tokens": None, "project": project_name,
-                        "style_caption": params["style_caption"],
-                        "dataset_mode": None if is_kohya and params["base_type"] == "anima" and params["mode"] == "style" else "character",
-                        "strong_bind": params["strong_bind"], "concept_type": params["concept_type"],
-                        "clean_concept": params["clean_concept"],
-                        "concept_mode": self.core.is_concept_mode(params["mode"], params["at_sub_mode"]),
-                        "style_target": self.core.style_target_code(params["style_preset"]),
-                        "overwrite": params["overwrite"],
-                        "keep_user_captions": params["keep_user_captions"],
-                        "caption_method": params.get("caption_method", "wd14"),
-                    }
-                    if params.get("training_kind") == "multi_character": preprocess_args["multi_character"] = params["multi_character"]
-                    self.core.preprocess(lambda line: self._task_log(task_id, line), **preprocess_args)
+                    self.core.preprocess(lambda line: self._task_log(task_id, line),
+                                         **image_preprocess_options(self.core, params, report_path))
                     from kohya_core.lora_continue import inherit_masks
                     inherit_masks(self.core, params, lambda line: self._task_log(task_id, line))
                     mask_stats = self._prepare_loss_masks(task_id, params)
@@ -3043,64 +2966,8 @@ class ModernUIBridge(LoRAWorkbenchBridge):
 
                 monitor_thread = threading.Thread(target=monitor_worker, name="ModernTrainProgress", daemon=True)
                 monitor_thread.start()
-                mode = params["mode"]
-                if mode in ("character", "style", "concept"):
-                    self.core.train(
-                        lambda line: self._task_log(task_id, line), base_model=params["base_model"],
-                        mode=params["mode"], params=params, vram_gb=plan.get("vram_gb"),
-                        resume_from=resume_path, progress=monitor,
-                    )
-                elif mode in ("qwen_image", "zimage"):
-                    self.core.train_at_image(
-                        lambda line: self._task_log(task_id, line), mode=params["mode"], params=params,
-                        vram_gb=plan.get("vram_gb"), resume_from=resume_path, progress=monitor,
-                    )
-                elif mode == "video":
-                    self.core.train_video(
-                        lambda line: self._task_log(task_id, line), mode=mode, params=params,
-                        vram_gb=plan.get("vram_gb"), resume_from=resume_path, progress=monitor,
-                    )
-                elif mode == "krea2":
-                    self.core.train_krea2(
-                        lambda line: self._task_log(task_id, line), mode=mode, params=params,
-                        vram_gb=plan.get("vram_gb"), resume_from=resume_path, progress=monitor,
-                    )
-                elif mode == "flux2":
-                    self.core.train_flux2(
-                        lambda line: self._task_log(task_id, line), mode=mode, params=params,
-                        vram_gb=plan.get("vram_gb"), resume_from=resume_path, progress=monitor,
-                    )
-                elif mode == "krea2_at":
-                    self.core.train_krea2_at(
-                        lambda line: self._task_log(task_id, line), mode=mode, params=params,
-                        vram_gb=plan.get("vram_gb"), resume_from=resume_path, progress=monitor,
-                    )
-                elif mode == "krea2_fz":
-                    self.core.train_krea2_fizgig(
-                        lambda line: self._task_log(task_id, line), mode=mode, params=params,
-                        vram_gb=plan.get("vram_gb"), resume_from=resume_path, progress=monitor,
-                    )
-                elif mode == "flux2_fz":
-                    self.core.train_flux2_fizgig(
-                        lambda line: self._task_log(task_id, line), mode=mode, params=params,
-                        vram_gb=plan.get("vram_gb"), resume_from=resume_path, progress=monitor,
-                    )
-                elif mode == "qwen21_fz":
-                    self.core.train_qwen21_fizgig(
-                        lambda line: self._task_log(task_id, line), mode=mode, params=params,
-                        vram_gb=plan.get("vram_gb"), resume_from=resume_path, progress=monitor,
-                    )
-                elif mode in ("anima_fz", "sdxl_fz", "zimage_fz", "moss_fz"):
-                    self.core.train_fizgig_lora(lambda line: self._task_log(task_id, line), mode=mode, params=params,
-                        vram_gb=plan.get("vram_gb"), resume_from=resume_path, progress=monitor)
-                elif mode == "h3_fz":
-                    params["train_data_dir"] = params.get("raw_dir") or ""
-                    self.core.train_h3_fizgig(
-                        lambda line: self._task_log(task_id, line), mode=mode, params=params,
-                        vram_gb=plan.get("vram_gb"), resume_from=resume_path, progress=monitor,
-                    )
-                else:
-                    raise RuntimeError("新版训练页尚未注册「%s」训练模式。" % mode)
+                run_training(self.core, params, lambda line: self._task_log(task_id, line),
+                             vram_gb=plan.get("vram_gb"), resume_from=resume_path, progress=monitor)
                 self._record_training_metrics(task_id, monitor.snapshot())
                 try:
                     self.core.export_project_named_lora(

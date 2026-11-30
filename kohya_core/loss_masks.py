@@ -335,3 +335,74 @@ def training_view(core, params, check_stop=lambda: None):
     finally:
         if stage.exists() and stage.parent == parent.resolve() and stage.name.startswith('.prepare_'): shutil.rmtree(stage)
     return str(target), {**result, 'mask_floor': floor, 'mask_mode': mode}
+
+
+def prepare_training_masks(core, params, log):
+    """Prepare or validate the training copies' masks before launching an engine."""
+    kind, _floor = settings(params)
+    if kind == 'off':
+        return None
+    from .fizgig_engine import runtime as fizgig_runtime, source_version as fizgig_source_version, LATEST_VERSION as FIZGIG_TARGET
+    import subprocess
+
+    root = Path(core.dataset_train_dir('character', params['project'])).resolve()
+    source = source_type(params)
+    specification = model_spec(source)
+    log('[学习区域] 正在检查已有文件，准备学习区域。')
+    record = fizgig_runtime(core, params['fizgig_version'])
+    reviewed = report(root, core.check_stop, kind=kind, source=source)
+    need_auto = kind != 'existing' and (bool(reviewed['issues']) or bool(params.get('mask_overwrite_auto')))
+    if not need_auto:
+        log('[学习区域] 已有区域可用，直接进入检查，不下载自动分割模型。')
+    if need_auto:
+        if source == 'anime' and kind != 'person':
+            raise ValueError('二次元自动模型只支持人物整体；脸部与头发请手绘，或先把学习重点改为人物整体。')
+        if not Path(record['python']).is_file() or fizgig_source_version(record['source']) != FIZGIG_TARGET:
+            raise ValueError('请先配置此项目的 Fizgig v8.9.6 环境，再生成学习区域。')
+        from kohya_core.fizgig_engine import _env
+        env = _env(core, record)
+        probe = subprocess.run([record['python'], '-c', 'import ' + specification['dependency']],
+                               env=env, capture_output=True, timeout=60, creationflags=0x08000000 if os.name == 'nt' else 0)
+        core.check_stop()
+        if probe.returncode:
+            log('[学习区域] 准备 CPU 分割依赖 %s；不重新安装 PyTorch。' % specification['dependency'])
+            # Keep the engine numpy version; the optional CPU dependency must not upgrade training packages.
+            constraints = Path(core.data_sub('cache', 'loss_masks')) / 'constraints.txt'
+            constraints.parent.mkdir(parents=True, exist_ok=True)
+            numpy_version = subprocess.run([record['python'], '-c', 'import importlib.metadata as m; print(m.version("numpy"))'], env=env, capture_output=True, text=True, timeout=60, creationflags=0x08000000 if os.name == 'nt' else 0)
+            if numpy_version.returncode: raise RuntimeError('引擎缺少 numpy，请先修复训练环境。')
+            constraints.write_text('numpy==' + numpy_version.stdout.strip() + '\n', encoding='utf-8')
+            command = [record['python'], '-m', 'pip', 'install', '--retries', '3', '--timeout', '60',
+                       '--index-url', 'https://mirrors.ustc.edu.cn/pypi/simple/', '-c', str(constraints), specification['package']]
+            if core.run_stream(command, env=env, logf=log): raise RuntimeError('CPU 分割依赖安装失败；请查看日志后重试。')
+        model = Path(core.data_sub('models', 'loss_masks')) / specification['name']
+        model.parent.mkdir(parents=True, exist_ok=True)
+        if not model.is_file() or digest(model) != specification['sha256']:
+            if model.exists(): model.rename(model.with_name(model.name + '.invalid_' + str(time.time_ns())))
+            log('[学习区域] 下载 %s 模型（约 %s），完成后校验 SHA256。' % (specification['label'], specification['size']))
+            # Overseas host: honor the user's system proxy first. A failed
+            # proxy gets one bounded direct fallback; preserve resumable data.
+            downloaded = False
+            for direct in (False, True):
+                core.check_stop()
+                log('[学习区域] ' + ('按系统网络设置下载。' if not direct else '系统网络下载未成功，尝试直连。'))
+                complete = core._download_with_resume(specification['url'], str(model), log, direct=direct, quick_fail=True)
+                core.check_stop()
+                if complete and model.is_file():
+                    if digest(model) == specification['sha256']:
+                        downloaded = True
+                        break
+                    model.rename(model.with_name(model.name + '.invalid_' + str(time.time_ns())))
+                    log('[学习区域] 文件校验不符，已隔离，尝试下一条网络路径。')
+            if not downloaded:
+                raise RuntimeError('自动分割模型下载失败（网络不可达或文件校验失败）。已下载的分片保留；可以重试、选择本地分割模型，或打开遮罩编辑器直接手绘。')
+        from kohya_core.worker_files import ensure_worker_files
+        ensure_worker_files(core.KIT_DIR, log)
+        command = [record['python'], str(Path(core.KIT_DIR) / 'kohya_core/loss_mask_worker.py'),
+                   '--root', str(root), '--source', record['source'], '--model', str(model), '--kind', kind, '--mask-source', source]
+        if params.get('mask_overwrite_auto'): command += ['--overwrite-auto']
+        if core.run_stream(command, env=env, logf=log): raise RuntimeError('学习区域生成失败；已完成结果保留，请查看日志。')
+    core.check_stop()
+    result = report(root, core.check_stop, kind=kind, source=source)
+    log('[学习区域] 格式检查通过 %d/%d，%d 张需要检查；排除 %d，明确整图学习 %d。' % (result['valid'], result['total'], result['issues'], result['excluded'], result['unmasked']))
+    return result

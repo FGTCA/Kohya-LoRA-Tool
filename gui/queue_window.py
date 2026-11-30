@@ -3,8 +3,6 @@
 
 仅运行期有效；失败项保留在队列里可重新开始；停止 = 停当前项并中止整队。
 """
-import os
-import queue as _q
 import threading
 import tkinter as tk
 import customtkinter as ctk
@@ -94,7 +92,7 @@ class TrainQueueWindow:
         self.logbox = ctk.CTkTextbox(logf, height=150, fg_color="#16181e", text_color="#b6bcc9",
                                      corner_radius=6, border_width=1, border_color=self.BORDER, font=("Consolas", 11))
         self.logbox.pack(fill="both", expand=True, padx=12, pady=(0, 10))
-        ctk.CTkLabel(w, text="提示：队列只在本次运行内有效；会逐项执行“预处理→训练”，H3 视频项目暂不支持入队。",
+        ctk.CTkLabel(w, text="队列只在本次运行内有效。独立的视频 LoRA 模式暂不支持入队。",
                      font=self.FONT_HINT, text_color=self.HINT).pack(anchor="w", padx=20, pady=(0, 8))
         self.win.protocol("WM_DELETE_WINDOW", self.close)
 
@@ -117,13 +115,17 @@ class TrainQueueWindow:
             projects = core.list_projects()
         except Exception:
             projects = []
-        self._projects = projects
+        self._projects = [item for item in projects if item.get("mode") != "video"]
         self._all_lb.delete(0, "end")
-        for it in projects:
-            mode = it.get("mode") or "?"
-            label = core.MODE_LABELS.get(mode, mode)
-            self._all_lb.insert("end", "%s  ·  %s" % (it.get("name") or "", label))
+        for it in self._projects:
+            self._all_lb.insert("end", "%s  ·  %s" % (it.get("name") or "", self._project_label(it)))
         self._render_queue()
+
+    @staticmethod
+    def _project_label(project):
+        mode = project.get("mode") or "?"
+        kind = project.get("training_kind")
+        return {"slider": "概念滑块 LoRA", "multi_character": "多角色 LoRA"}.get(kind, core.MODE_LABELS.get(mode, mode))
 
     def _render_queue(self):
         self._q_lb.delete(0, "end")
@@ -131,11 +133,13 @@ class TrainQueueWindow:
             mode = "?"
             for it in self._projects:
                 if (it.get("name") or "") == n:
-                    mode = core.MODE_LABELS.get(it.get("mode"), it.get("mode") or "?")
+                    mode = self._project_label(it)
                     break
             self._q_lb.insert("end", "%s  ·  %s" % (n, mode))
 
     def _add_selected(self):
+        if self._running:
+            return
         for i in self._all_lb.curselection():
             it = self._projects[i]
             name = it.get("name") or ""
@@ -144,6 +148,8 @@ class TrainQueueWindow:
         self._render_queue()
 
     def _remove_selected(self):
+        if self._running:
+            return
         idxs = sorted(self._q_lb.curselection(), reverse=True)
         for i in idxs:
             if 0 <= i < len(self.queue):
@@ -151,12 +157,15 @@ class TrainQueueWindow:
         self._render_queue()
 
     def _clear_queue(self):
+        if self._running:
+            return
         self.queue = []
         self._render_queue()
 
     # ---------- 运行 ----------
     def start(self):
-        if self._running:
+        worker = getattr(self.app, "_queue_worker", None)
+        if self._running or (worker is not None and worker.is_alive()) or getattr(self.app, "busy", False):
             self._sink("[队列] 已在运行中")
             return
         if not self.queue:
@@ -164,6 +173,7 @@ class TrainQueueWindow:
             return
         self._running = True
         self._stop = False
+        core.reset_stop()
         self.status_var.set("运行中…")
         names = list(self.queue)
         worker = threading.Thread(target=self._worker, args=(names,), daemon=True)
@@ -191,7 +201,7 @@ class TrainQueueWindow:
                 try:
                     ok, msg = queue_core.run_queue_item(name, logf=self._sink)
                 except core.StopRequested:
-                    self._sink("[队列] 已停止（进度快照保留，可断点续训）")
+                    self._sink("[队列] 已停止，当前项保留在队列中。")
                     break
                 except Exception as e:
                     failed.append(name)
@@ -245,11 +255,7 @@ class TrainQueueWindow:
             pass
 
     def close(self):
-        self._stop = True
-        try:
-            core.stop_active_process()
-        except Exception:
-            pass
+        self.stop()
         try:
             app = self.app
             if getattr(app, "_queue_win", None) is self:

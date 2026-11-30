@@ -177,6 +177,52 @@ def training_params(core, config, project_name):
     return params
 
 
+def image_preprocess_options(core, params, report=None):
+    mode = params['mode']
+    submode = params['at_sub_mode']
+    options = {
+        'input_dir': params['raw_dir'], 'size': params['resolution'],
+        'mode': core.preprocess_mode(mode, submode), 'trigger': params['trigger'],
+        'reg_dir': params['reg_dir'], 'repeats': params['repeats'],
+        'dedup': True, 'wd14': True, 'square_crop': False,
+        'crop_ratio': params['crop_ratio'], 'wd14_model': params['wd14_model'],
+        'pixai_options': params, 'min_size': 256, 'blur_threshold': 30.0,
+        'report': report, 'keep_tokens': None, 'project': params['project'],
+        'style_caption': params['style_caption'], 'dataset_mode': mode if mode == 'style' else 'character',
+        'strong_bind': params['strong_bind'], 'concept_type': params['concept_type'],
+        'clean_concept': params['clean_concept'], 'concept_mode': core.is_concept_mode(mode, submode),
+        'style_target': core.style_target_code(params['style_preset']),
+        'overwrite': params['overwrite'], 'keep_user_captions': params['keep_user_captions'],
+        'caption_method': params.get('caption_method', 'wd14'),
+    }
+    if params.get('training_kind') == 'multi_character':
+        options['multi_character'] = params['multi_character']
+    return options
+
+
+_TRAINERS = {
+    'character': 'train', 'style': 'train', 'concept': 'train',
+    'qwen_image': 'train_at_image', 'zimage': 'train_at_image',
+    'krea2': 'train_krea2', 'krea2_at': 'train_krea2_at', 'krea2_fz': 'train_krea2_fizgig',
+    'flux2': 'train_flux2', 'flux2_fz': 'train_flux2_fizgig',
+    'qwen21_fz': 'train_qwen21_fizgig', 'h3_fz': 'train_h3_fizgig', 'video': 'train_video',
+    'anima_fz': 'train_fizgig_lora', 'sdxl_fz': 'train_fizgig_lora',
+    'zimage_fz': 'train_fizgig_lora', 'moss_fz': 'train_fizgig_lora',
+}
+
+
+def run_training(core, params, log, *, vram_gb, resume_from=None, progress=None):
+    mode = params['mode']
+    name = _TRAINERS.get(mode)
+    if name is None:
+        raise ValueError('尚未注册「%s」训练模式。' % mode)
+    if mode == 'h3_fz':
+        params['train_data_dir'] = params['raw_dir']
+    kwargs = {'base_model': params['base_model']} if name == 'train' else {}
+    return getattr(core, name)(log, mode=mode, params=params, vram_gb=vram_gb,
+                               resume_from=resume_from, progress=progress, **kwargs)
+
+
 def dataset_images(directory, recursive=False, image_extensions=None):
     """Match flat or repeats-grouped preprocessing without following directory links."""
     from preprocess import IMAGE_EXTS

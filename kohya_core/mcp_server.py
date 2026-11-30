@@ -56,7 +56,7 @@ class ExternalMcp:
         self.bridge = bridge
         self.lock = threading.RLock()
         self.lifecycle = threading.Lock()
-        self.path = Path(bridge.core.data_sub("settings", "external_mcp.json"))
+        self.path = Path(bridge.core.data_sub("settings")) / "external_mcp.json"
         self.settings = {"enabled": False, "allow_actions": False, "port": DEFAULT_PORT}
         self.token = ""
         self.server = None
@@ -83,6 +83,10 @@ class ExternalMcp:
 
     def _save(self, settings, token):
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        # Older builds passed the filename to data_sub, leaving an empty directory.
+        # rmdir refuses to remove a nonempty directory.
+        if self.path.is_dir():
+            self.path.rmdir()
         staged = self.path.with_suffix(".tmp")
         staged.write_text(json.dumps({**settings, "token": token}, ensure_ascii=False, indent=2), encoding="utf-8")
         staged.replace(self.path)

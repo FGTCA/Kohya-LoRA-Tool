@@ -8,7 +8,12 @@
 
 运行期懒 import Kohya一键工具，避免模块加载期循环依赖。
 """
+import json
 import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from .project_config import image_preprocess_options, run_training
 
 __all__ = ["params_from_project", "run_queue_item"]
 
@@ -33,78 +38,47 @@ def run_queue_item(name, logf=print):
     import Kohya一键工具 as K
     p = params_from_project(name)
     mode = p["mode"]
+    if mode == "video":
+        return False, "视频 LoRA 暂不支持入队"
+    K.check_stop()
     if p.get("training_kind") == "slider":
         from kohya_core.slider_training import train
-        K.reset_stop()
         train(K, K.load_project(name), name, logf)
         return True, "产物已生成，待查看效果"
-    if mode == "video":
-        return False, "第三引擎视频(H3)模式暂不支持入队"
-    K.reset_stop()
+    if mode in ("character", "style", "concept") and not p.get("base_model"):
+        return False, "第一引擎项目缺底模（base_model）"
     if not p.get("raw_dir") or not os.path.isdir(p["raw_dir"]):
-        return False, "项目缺少原始图片文件夹（raw_dir）"
-    vram = K.detect_vram_gb()
-    # 预处理分辨率：与 GUI 一键训练一致
+        return False, "项目缺少有效的素材文件夹"
+
     if mode == "h3_fz":
-        # H3-Fizgig consumes one untouched mixed-media directory and validates
-        # captions/modalities in its trainer. Never invoke the image preprocessor.
-        p["train_data_dir"] = p["raw_dir"]
-        summary = K.scan_fizgig_h3_dataset(p["raw_dir"])
-        logf("[队列] H3 混合媒体扫描：图片 %(images)s，视频 %(videos)s，音频 %(audio)s，总计 %(total)s，缺字幕 %(missing_captions)s。" % summary)
+        report = K.prepare_h3_dataset(p, logf)
+        count = int(report["summary"].get("total", 0))
     else:
-        try:
-            fallback_size = (K.QWEN21_FZ_RESOLUTION if mode == "qwen21_fz" else
-                             K.FLUX2FZ_RESOLUTION if mode == "flux2_fz" else
-                             K.KREA2_RESOLUTION if mode in ("krea2", "krea2_fz", "krea2_at") else
-                             K.RESOLUTIONS.get(p.get("base_type"), 512))
-            size = int(p.get("resolution") or fallback_size)
-        except Exception:
-            size = 512
-        pp_mode = K.preprocess_mode(mode, p.get("at_sub_mode"))
-        K.preprocess(logf, input_dir=p["raw_dir"], size=size, mode=pp_mode,
-                     trigger=p.get("trigger"), reg_dir=p.get("reg_dir"),
-                     repeats=int(p.get("repeats") or 5),
-                     dedup=True, wd14=True, square_crop=False,
-                     crop_ratio=p.get("crop_ratio") or "",
-                     wd14_model=p.get("wd14_model") or "swinv2-v3", pixai_options=p,
-                     overwrite=bool(p.get("overwrite")),
-                     keep_user_captions=bool(p.get("keep_user_captions")),
-                     caption_method=p.get("caption_method", "wd14"),
-                     min_size=256, blur_threshold=30.0, report=None, keep_tokens=None,
-                     project=name, style_caption=p.get("style_caption") or "",
-                     dataset_mode="character" if mode != "style" else None,
-                     strong_bind=p.get("strong_bind", True),
-                     concept_type=p.get("concept_type") or "",
-                     clean_concept=bool(p.get("clean_concept", True)),
-                     concept_mode=K.is_concept_mode(mode, p.get("at_sub_mode")),
-                     style_target=K.style_target_code(p.get("style_preset")))
-        logf("[队列] 预处理完成，开始训练…")
-    if mode in ("anima_fz", "sdxl_fz", "zimage_fz"):
-        K.train_fizgig_lora(logf, mode=mode, params=p, vram_gb=vram)
-    elif mode == "qwen21_fz":
-        K.train_qwen21_fizgig(logf, mode=mode, params=p, vram_gb=vram, resume_from=None, progress=None)
-    elif mode == "h3_fz":
-        K.train_h3_fizgig(logf, mode=mode, params=p, vram_gb=vram, resume_from=None, progress=None)
-    elif mode in ("qwen_image", "zimage"):
-        K.train_at_image(logf, mode=mode, params=p, vram_gb=vram, resume_from=None, progress=None)
-    elif mode == "krea2":
-        K.train_krea2(logf, mode="krea2", params=p, vram_gb=vram, resume_from=None, progress=None)
-    elif mode == "krea2_at":
-        K.train_krea2_at(logf, mode="krea2_at", params=p, vram_gb=vram, resume_from=None, progress=None)
-    elif mode == "krea2_fz":
-        K.train_krea2_fizgig(logf, mode="krea2_fz", params=p, vram_gb=vram, resume_from=None, progress=None)
-    elif mode == "flux2":
-        K.train_flux2(logf, mode="flux2", params=p, vram_gb=vram, resume_from=None, progress=None)
-    elif mode == "flux2_fz":
-        K.train_flux2_fizgig(logf, mode="flux2_fz", params=p, vram_gb=vram, resume_from=None, progress=None)
-    else:
-        if not p.get("base_model"):
-            return False, "第一引擎项目缺底模（base_model）"
-        K.train(logf, base_model=p["base_model"], mode=mode, params=p,
-                vram_gb=vram, resume_from=None, progress=None)
+        with TemporaryDirectory(prefix="kohya_queue_") as directory:
+            report_path = Path(directory) / "preprocess.json"
+            options = image_preprocess_options(K, p, str(report_path))
+            K.preprocess(logf, **options)
+            K.check_stop()
+            if report_path.is_file():
+                report = json.loads(report_path.read_text(encoding="utf-8"))
+                count = int(report.get("ok", 0) or 0) + int(report.get("skipped_existing", 0) or 0)
+            else:
+                count = K.count_images(K.dataset_train_dir(options["dataset_mode"], name))
+    K.check_stop()
+    minimum = K.MIN_IMAGES.get(mode, 15)
+    if count < minimum:
+        return False, "预处理后有 %d 个可用样本，至少需要 %d 个。" % (count, minimum)
+    if mode != "h3_fz":
+        from .lora_continue import inherit_masks
+        from .loss_masks import prepare_training_masks
+        inherit_masks(K, p, logf)
+        prepare_training_masks(K, p, logf)
+    K.check_stop()
+    logf("[队列] 预处理完成，开始训练…")
+    run_training(K, p, logf, vram_gb=K.detect_vram_gb())
     try:
         K.export_project_named_lora(mode, name, logf=logf,
-                                    prefer_prefix=K.output_name_for(mode, p.get("style_preset")))
-    except Exception:
-        pass
+                                    prefer_prefix=p.get("output_name") or K.output_name_for(mode, p.get("style_preset")))
+    except Exception as exc:
+        logf("[队列] 按项目名导出成品失败：%s" % exc)
     return True, "完成"
