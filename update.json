@@ -1,7 +1,7 @@
 {
-  "version": "v0.19.28",
+  "version": "v0.19.29",
   "setup_url": "https://modelscope.cn/models/FGtiancai/Kohya-LoRA-Tool/resolve/master/Setup.exe",
   "setup_url_cn": "https://modelscope.cn/models/FGtiancai/Kohya-LoRA-Tool/resolve/master/Setup.exe",
-  "setup_sha256": "3f6c8aea32153a07c668e253423e2234adc5b0178634e71ced2f03ed2e32c792",
-  "notes": "安装若被拦截，请保留检测名称和安装日志；未签名提示不能单独证明文件有害，也不能据此认定杀毒检测一定是误报。\n\nv0.19.28 · 工具窗口与图集分组（2026-11-15）\n- 修复工具窗口关闭后无法再次打开、窗口未出现却提示已打开的问题。\n- 加快标签编辑器启动，减少不必要的界面构建和环境检测。\n- 预处理保留数字前缀图集分组，接通 Kohya / 当前 Fizgig 的 repeats 加权。\n\n本次仅更新软件，训练引擎保持不变。"
+  "setup_sha256": "7392985dfaa9e0dc64e6c2a5e27b5b443840ebb5fcd0a05cc9b38a166d4cfead",
+  "notes": "安装若被拦截，请保留检测名称和安装日志；未签名提示不能单独证明文件有害，也不能据此认定杀毒检测一定是误报。\n\nv0.19.29 · 训练队列与标签对照（2026-11-30）\n- 修复 MOSS-Image 项目通过训练队列启动时被当作第一引擎项目的问题。队列与新版训练页共用训练入口，按项目设置准备图集、H3 混合媒体和学习区域。\n- 队列保留多角色和概念滑块入口，预处理后样本不足会提示原因并保留该项。独立的视频 LoRA 模式在入队列表中隐藏。\n- 标签编辑器的中文对照显示全部词典命中项。长列表可换行、滚动和选中复制，标签文件仍由原编辑框保存。\n- 修复新用户首次启用外部 MCP 时设置文件无法保存的问题，并兼容旧版误创建的空设置目录。"
 }
