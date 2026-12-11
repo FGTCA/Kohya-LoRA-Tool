@@ -23,7 +23,7 @@ from kohya_core.diagnostics import SessionLog, summary_lines, redact, write_bund
 from kohya_core.training_history import TrainingHistory
 from kohya_core.training_media import sample_files, image_preview, is_sample
 from kohya_core.model_catalog import catalog as model_catalog, resolve_choice
-from kohya_core.fizgig_engine import runtime as fizgig_runtime, source_version as fizgig_source_version, LATEST_VERSION as FIZGIG_TARGET, SUPPORTED_STANDARD as FIZGIG_STANDARD, MOSS_VERSION, SUPPORTED_MOSS, SUPPORTED_ZIMAGE, compatible_versions as fizgig_compatible_versions, legacy_project_version as fizgig_legacy_version, target_version as fizgig_target_version, use_runtime as fizgig_use_runtime
+from kohya_core.fizgig_engine import runtime as fizgig_runtime, source_version as fizgig_source_version, LATEST_VERSION as FIZGIG_TARGET, SUPPORTED_STANDARD as FIZGIG_STANDARD, MOSS_VERSION, SUPPORTED_MOSS, SUPPORTED_ZIMAGE, compatible_versions as fizgig_compatible_versions, legacy_project_version as fizgig_legacy_version, target_version as fizgig_target_version, use_runtime as fizgig_use_runtime, IDEOGRAM_VERSION
 from kohya_core.fizgig_adapter import FAMILIES as FIZGIG_FAMILIES, models as fizgig_models, missing as fizgig_missing, _validate as validate_fizgig_models
 from kohya_core.qwen21_models import settings as qwen21_settings, rows as qwen21_rows, files as qwen21_files, missing as qwen21_missing, validate as validate_qwen21_component
 from kohya_core.zimage_fizgig import settings as zimage_fz_settings, rows as zimage_fz_rows, validate as validate_zimage_fz_component, files as zimage_fz_files, models_dir as zimage_fz_models_dir
@@ -31,7 +31,7 @@ from kohya_core.moss_models import settings as moss_settings, rows as moss_rows,
 from kohya_core.h3_models import settings as h3_settings, rows as h3_rows, validate as validate_h3_component, validate_selected as validate_h3_selected, training_precision as h3_training_precision, required_keys as h3_required_keys, validate_download as validate_h3_download
 from kohya_core.krea2_models import encoder_state as krea2_encoder_state, CHOICES as KREA2_ENCODER_CHOICES, settings as krea2_settings, rows as krea2_rows, files as krea2_files, missing as krea2_missing, encoder_key as krea2_encoder_key, change as change_krea2_selection, validate as validate_krea2_component, validate_selected as validate_krea2_selected
 from kohya_core.zimage_models import settings as zimage_settings, discover as zimage_components, validate_selection as validate_zimage_selection, missing as zimage_missing
-from kohya_core import loss_masks
+from kohya_core import ideogram46_models, loss_masks
 from kohya_core.project_config import WORKSPACE_PARAM_KEYS, BOOL_PARAM_KEYS, training_params, caption_summary, dataset_images, read_caption, normalize_batch_size, normalize_gradient_checkpointing, image_preprocess_options, run_training
 
 try:
@@ -41,6 +41,7 @@ except Exception:  # pragma: no cover - desktop package may omit the optional he
 
 
 _MODERN_PROJECT_TEMPLATES = {
+    "Ideogram 4.6 Dev LoRA（Fizgig）": {"mode": "ideogram46_fz", "base_type": "sdxl", "note": "普通图片 LoRA，独立的 Fizgig v9.9.6 CUDA 环境。"},
     "MOSS-Image LoRA（Fizgig）": {"mode": "moss_fz", "base_type": "sdxl", "note": "Base 训练，SFT 预览；Fizgig v8.9.6 普通 LoRA。"},
     "Z-Image Turbo LoRA（Fizgig）": {"mode": "zimage_fz", "base_type": "sdxl", "note": "Z-Image Turbo 普通 LoRA；冻结训练适配器，8 步、CFG 1 预览。"},
     "Anima LoRA（Fizgig）": {"mode": "anima_fz", "base_type": "anima", "note": "Fizgig v8.9.6 标准 28 层 Anima，普通 LoRA；上游实验性入口。"},
@@ -569,6 +570,7 @@ class ModernUIBridge(LoRAWorkbenchBridge):
 
     def start_setup_task(self, action, project_name=""):
         """Run existing prerequisite/engine installers behind the modern task dialog."""
+        from kohya_core.fizgig_engine import ensure_selected_runtime
         action = str(action or "")
         installers = {
             "cmd_env": ("环境准备（Git / Python）", self.core.ensure_prereqs),
@@ -576,6 +578,8 @@ class ModernUIBridge(LoRAWorkbenchBridge):
             "cmd_install_musubi": ("安装第二引擎 · musubi", self.core.install_musubi_engine),
             "cmd_install_at": ("安装第三引擎 · AI Toolkit", self.core.install_ai_toolkit_engine),
             "cmd_install_fizgig": ("安装 Fizgig " + FIZGIG_TARGET, self.core.install_fizgig_engine),
+            "cmd_install_ideogram46_fizgig": ("安装 / 检查 Fizgig " + IDEOGRAM_VERSION,
+                                            lambda log: ensure_selected_runtime(self.core, IDEOGRAM_VERSION, log)),
             "fizgig_engine_update": ("更新 Fizgig " + FIZGIG_TARGET, self.core.update_fizgig_engine),
             "fizgig_engine_rollback": ("回退 Fizgig 活动版本", self.core.rollback_fizgig_engine),
         }
@@ -593,6 +597,8 @@ class ModernUIBridge(LoRAWorkbenchBridge):
                     fizgig_legacy_version(mode)))
                 if version not in ("v6.5.0", *FIZGIG_STANDARD):
                     raise ValueError("未接入这个 Fizgig 版本。")
+                if (mode == "ideogram46_fz" or version == IDEOGRAM_VERSION) and version not in fizgig_compatible_versions(mode):
+                    raise ValueError("Ideogram 4.6 需要 Fizgig " + IDEOGRAM_VERSION)
                 if mode == "moss_fz" and version not in SUPPORTED_MOSS:
                     raise ValueError("MOSS-Image 需要 Fizgig " + " / ".join(SUPPORTED_MOSS))
                 if mode == "zimage_fz" and version not in SUPPORTED_ZIMAGE:
@@ -601,8 +607,7 @@ class ModernUIBridge(LoRAWorkbenchBridge):
                     raise ValueError("Anima / SDXL Fizgig 项目需要已接入的 标准训练入口。")
             except (OSError, ValueError, TypeError) as exc:
                 return {"ok": False, "error": str(exc)}
-            from kohya_core.fizgig_engine import ensure_selected_runtime
-            title = ("安装 / 检查 Fizgig " if version in (FIZGIG_TARGET, MOSS_VERSION) else "检查 Fizgig ") + version
+            title = ("安装 / 检查 Fizgig " if version in (FIZGIG_TARGET, MOSS_VERSION, IDEOGRAM_VERSION) else "检查 Fizgig ") + version
             installer = lambda log: ensure_selected_runtime(self.core, version, log)
         task_id = self._begin_task(title, "setup")
         if not task_id:
@@ -658,6 +663,18 @@ class ModernUIBridge(LoRAWorkbenchBridge):
         return specs.get(mode)
 
     def get_model_downloads(self, mode, project_name=""):
+        if mode == "ideogram46_fz":
+            config = self.core.load_project(project_name) if project_name else None
+            rows = ideogram46_models.rows(self.core, ideogram46_models.settings(config))
+            items = [dict(key=key, filename=filename, label=label, url="",
+                          official_url=official_url, required=True,
+                          optional=False, required_group="", part_size=0,
+                          local_select=bool(project_name), validation_error=rows[key]["error"], **rows[key])
+                     for key, (filename, label, official_url) in ideogram46_models.LINKS.items()]
+            return {"ok": True, "mode": mode, "title": "Ideogram 4.6 Dev 训练组件",
+                    "description": "选择本地 safetensors 文件，可复用已安装的组件。",
+                    "asset_dir": ideogram46_models.models_dir(self.core), "items": items,
+                    "note": "底模请在官方页面接受许可后下载 BF16 文件。训练适配器请选择 V2。"}
         spec = self._model_download_spec(mode, project_name)
         if not spec:
             return {"ok": False, "error": "该模式没有可在新版训练页管理的模型下载列表。"}
@@ -831,6 +848,44 @@ class ModernUIBridge(LoRAWorkbenchBridge):
             if action == "default": values.pop(key, None)
             else: values[key] = path
             config["qwen21_fz_models"] = values
+            if not self.core.save_project(project_name, config):
+                return {"ok": False, "error": "组件设置保存失败，请重试。"}
+        self.core.clear_status_cache()
+        return {"ok": True, "message": "组件设置已保存。", "path": path}
+
+    def select_ideogram46_component(self, project_name, key, action="select"):
+        guard = self._agent_guard()
+        if guard:
+            return guard
+        config = self.core.load_project(str(project_name or ""))
+        if not config or config.get("mode") != "ideogram46_fz" or key not in ideogram46_models.LINKS or action not in ("select", "default"):
+            return {"ok": False, "error": "请在 Ideogram 4.6 项目内选择有效的组件。"}
+        path = ""
+        if action == "select":
+            row = ideogram46_models.rows(self.core, ideogram46_models.settings(config))[key]
+            chosen = self.choose_path("model", row["path"], "ideogram46_component_" + key)
+            if not chosen.get("ok") or chosen.get("cancelled"):
+                return chosen
+            try:
+                path = str(Path(chosen.get("path") or "").resolve())
+                ideogram46_models.validate(self.core, path, key)
+            except (ValueError, OSError) as exc:
+                return {"ok": False, "error": str(exc)}
+        guard = self._agent_guard()
+        if guard:
+            return guard
+        with self._task_lock:
+            if self._task and self._task.get("status") in ("running", "awaiting_review"):
+                return {"ok": False, "error": "请等当前任务结束后再修改组件。"}
+            config = self.core.load_project(project_name)
+            if not config or config.get("mode") != "ideogram46_fz":
+                return {"ok": False, "error": "项目已变化，请重新打开模型设置。"}
+            values = ideogram46_models.settings(config)
+            if action == "default":
+                values.pop(key, None)
+            else:
+                values[key] = path
+            config["ideogram46_models"] = values
             if not self.core.save_project(project_name, config):
                 return {"ok": False, "error": "组件设置保存失败，请重试。"}
         self.core.clear_status_cache()
@@ -2174,6 +2229,11 @@ class ModernUIBridge(LoRAWorkbenchBridge):
             details = self.get_mode_workspace(mode, project_name)
         except Exception as exc:
             return {"ok": False, "error": "无法读取训练模式状态：%s" % exc}
+        if mode == "ideogram46_fz":
+            if params.get("fizgig_version") != IDEOGRAM_VERSION:
+                return {"ok": False, "error": "请选择 Fizgig " + IDEOGRAM_VERSION}
+            if self.core.detect_gpu_vendor() != "nvidia":
+                return {"ok": False, "error": "Ideogram 4.6 的 Windows 测试接入需要 NVIDIA CUDA。"}
         if not details.get("engine_ready"):
             if mode in FIZGIG_FAMILIES:
                 return {"ok": False, "error": "项目所选 Fizgig %s 尚未就绪：%s" % (
@@ -2338,6 +2398,8 @@ class ModernUIBridge(LoRAWorkbenchBridge):
             model_path = str(moss_files(self.core, params.get("moss_models"), allow_quant=moss_quantized(params)).get(moss_training_key(params)) or model_path)
         if mode == "qwen21_fz":
             model_path = str(qwen21_files(self.core, params.get("qwen21_fz_models")).get("dit") or model_path)
+        if mode == "ideogram46_fz":
+            model_path = str(ideogram46_models.files(self.core, params.get("ideogram46_models")).get("dit") or model_path)
         if mode == "zimage_fz":
             model_path = str(zimage_fz_files(self.core, params.get("zimage_fz_models")).get("dit") or model_path)
         plan = {
@@ -2391,14 +2453,14 @@ class ModernUIBridge(LoRAWorkbenchBridge):
     def _engine_kind_for_mode(mode):
         return {"style": "kohya", "character": "kohya", "concept": "kohya",
                 "krea2": "musubi", "flux2": "musubi", "krea2_fz": "fizgig", "flux2_fz": "fizgig",
-                "qwen21_fz": "fizgig", "h3_fz": "fizgig", "anima_fz": "fizgig", "sdxl_fz": "fizgig", "zimage_fz": "fizgig", "moss_fz": "fizgig",
+                "qwen21_fz": "fizgig", "h3_fz": "fizgig", "anima_fz": "fizgig", "sdxl_fz": "fizgig", "zimage_fz": "fizgig", "moss_fz": "fizgig", "ideogram46_fz": "fizgig",
                 "video": "ai_toolkit", "krea2_at": "ai_toolkit", "qwen_image": "ai_toolkit", "zimage": "ai_toolkit"}.get(mode, "unknown")
 
     @staticmethod
     def _engine_label_for_mode(mode):
         return {"style": "Kohya / sd-scripts", "character": "Kohya / sd-scripts", "concept": "Kohya / sd-scripts",
                 "krea2": "musubi-tuner", "flux2": "musubi-tuner", "krea2_fz": "Fizgig", "flux2_fz": "Fizgig",
-                "qwen21_fz": "Fizgig", "h3_fz": "Fizgig", "anima_fz": "Fizgig", "sdxl_fz": "Fizgig", "zimage_fz": "Fizgig", "moss_fz": "Fizgig",
+                "qwen21_fz": "Fizgig", "h3_fz": "Fizgig", "anima_fz": "Fizgig", "sdxl_fz": "Fizgig", "zimage_fz": "Fizgig", "moss_fz": "Fizgig", "ideogram46_fz": "Fizgig",
                 "video": "AI Toolkit", "krea2_at": "AI Toolkit", "qwen_image": "AI Toolkit", "zimage": "AI Toolkit"}.get(mode, "训练引擎")
 
     def _resume_path(self, project_name, mode, params):
@@ -2772,7 +2834,7 @@ class ModernUIBridge(LoRAWorkbenchBridge):
             # are reused without silently selecting another dataset or engine.
             if patch.get("mode") != current.get("mode") or patch.get("base_type") != current.get("base_type"):
                 return {"ok": False, "error": "当前模式或底模类型已变化，不能直接恢复这条记录。"}
-            for key in ("raw_dir", "reg_dir", "base_model", "train_env", "h3_models", "krea2_models", "zimage_fz_models", "moss_models", "qwen21_fz_models", "at_model", "output_dir"):
+            for key in ("raw_dir", "reg_dir", "base_model", "train_env", "h3_models", "krea2_models", "zimage_fz_models", "moss_models", "qwen21_fz_models", "ideogram46_models", "at_model", "output_dir"):
                 patch.pop(key, None)
             if current.get("training_kind") == "slider":
                 if patch.get("training_kind") != "slider":
@@ -2826,7 +2888,7 @@ class ModernUIBridge(LoRAWorkbenchBridge):
         getattr(self.core, "reset_effective", lambda: None)()
         root_keys = ("mode", "base_type", "at_sub_mode", "concept_type", "fast_tier", "trigger",
                      "raw_dir", "reg_dir", "base_model", "style_preset", "style_caption",
-                     "train_env", "unet_only", "global_pos", "global_neg", "at_model", "krea2_models", "zimage_fz_models", "moss_models", "qwen21_fz_models", "training_kind", "multi_character", "output_dir", "initial_lora", "training_origin", "h3_models")
+                     "train_env", "unet_only", "global_pos", "global_neg", "at_model", "krea2_models", "zimage_fz_models", "moss_models", "qwen21_fz_models", "ideogram46_models", "training_kind", "multi_character", "output_dir", "initial_lora", "training_origin", "h3_models")
         record_config = {key: config[key] for key in root_keys if key in config}
         stored_params = config.get("params") if isinstance(config.get("params"), dict) else {}
         record_config["params"] = {key: value for key, value in stored_params.items() if key in WORKSPACE_PARAM_KEYS}
@@ -3490,6 +3552,8 @@ class ModernUIBridge(LoRAWorkbenchBridge):
             params[key] = value
         if next_mode in FIZGIG_FAMILIES:
             version = params.get("fizgig_version") or fizgig_legacy_version(next_mode)
+            if (next_mode == "ideogram46_fz" or version == IDEOGRAM_VERSION) and version not in fizgig_compatible_versions(next_mode):
+                return {"ok": False, "error": "Ideogram 4.6 需要独立的 Fizgig " + IDEOGRAM_VERSION}
             allowed_quant = ((("auto", "int8", "nf4", "hqq") if next_mode == "h3_fz" else ("auto", "bf16", "int8", "nf4"))) if version in FIZGIG_STANDARD else self.core.QUANT_MODE_OPTIONS.get(next_mode, ())
             if (params.get("quant_mode") or "auto") not in allowed_quant:
                 return {"ok": False, "error": "所选引擎版本不支持已保存的量化精度，请同时改为自动或此版本支持的精度。"}
@@ -4213,7 +4277,7 @@ class ModernUIBridge(LoRAWorkbenchBridge):
             "krea2": "musubi_ok", "flux2": "musubi_ok",
             "video": "at_ok", "krea2_at": "at_ok", "qwen_image": "at_ok", "zimage": "at_ok",
             "krea2_fz": "fizgig_ok", "flux2_fz": "fizgig_ok",
-            "qwen21_fz": "fizgig_ok", "h3_fz": "fizgig_ok", "anima_fz": "fizgig_ok", "sdxl_fz": "fizgig_ok", "zimage_fz": "fizgig_ok", "moss_fz": "fizgig_ok",
+            "qwen21_fz": "fizgig_ok", "h3_fz": "fizgig_ok", "anima_fz": "fizgig_ok", "sdxl_fz": "fizgig_ok", "zimage_fz": "fizgig_ok", "moss_fz": "fizgig_ok", "ideogram46_fz": "fizgig_ok",
         }.get(mode)
         engine_ready = bool(status.get(engine_key)) if engine_key else False
         engine_update_available = False
@@ -4230,7 +4294,10 @@ class ModernUIBridge(LoRAWorkbenchBridge):
         missing = []
         asset_dir = ""
         try:
-            if mode == "moss_fz":
+            if mode == "ideogram46_fz":
+                missing = ideogram46_models.missing(core, ideogram46_models.settings(project_config))
+                asset_dir = ideogram46_models.models_dir(core)
+            elif mode == "moss_fz":
                 missing = fizgig_missing(core, "moss_image", project_config)
                 asset_dir = moss_models_dir(core)
             elif mode == "zimage_fz":
@@ -4285,6 +4352,8 @@ class ModernUIBridge(LoRAWorkbenchBridge):
         if mode in FIZGIG_FAMILIES:
             record = fizgig_runtime(core, version)
             engine_ready = Path(record["python"]).is_file() and fizgig_source_version(record["source"]) == version
+            if mode == "ideogram46_fz":
+                engine_ready = engine_ready and version == IDEOGRAM_VERSION and record.get("backend") == "nvidia"
             engine_detail = "未检测到完整的 Fizgig %s 安装，请检查此版本的源码与运行环境。" % version
             if engine_ready:
                 # Navigation checks the installed files only. Importing torch here
@@ -4300,7 +4369,7 @@ class ModernUIBridge(LoRAWorkbenchBridge):
         if mode in FIZGIG_FAMILIES and version in FIZGIG_STANDARD:
             for key in ("optimizer", "compile", "global_pos", "global_neg"):
                 supports[key] = key != "global_neg" or mode != "zimage_fz"
-            supports["blocks_to_swap"] = mode in ("krea2_fz", "flux2_fz", "qwen21_fz", "h3_fz", "zimage_fz", "moss_fz")
+            supports["blocks_to_swap"] = mode in ("krea2_fz", "flux2_fz", "qwen21_fz", "h3_fz", "zimage_fz", "moss_fz", "ideogram46_fz")
         supports['loss_masks'] = mode in loss_masks.MODES and version == FIZGIG_TARGET and project_config.get('training_kind') != 'slider'
         quant_modes = list(getattr(core, "QUANT_MODE_OPTIONS", {}).get(mode, ()))
         if mode in FIZGIG_FAMILIES and version in FIZGIG_STANDARD:
@@ -4359,7 +4428,7 @@ class ModernUIBridge(LoRAWorkbenchBridge):
             "raw": len((project_config.get("multi_character") or {}).get("roles", [])) >= 2 and all(r.get("directory") and r.get("trigger") for r in (project_config.get("multi_character") or {}).get("roles", [])) if project_config.get("training_kind") == "multi_character" else bool(project_config.get("raw_dir")),
         }
         model_checks = {
-            "krea2_models", "krea2_at_models", "flux2_models", "flux2_fz_models", "h3_models", "qwen21_fz_models", "h3_fz_models", "at_model", "fizgig_new_models", "zimage_fz_models", "moss_models",
+            "krea2_models", "krea2_at_models", "flux2_models", "flux2_fz_models", "h3_models", "qwen21_fz_models", "h3_fz_models", "at_model", "fizgig_new_models", "zimage_fz_models", "moss_models", "ideogram46_models",
         }
         for step in getattr(core, "GUIDE_STEPS", {}).get(mode, ()):
             check = step.get("check")
@@ -4435,7 +4504,7 @@ class ModernUIBridge(LoRAWorkbenchBridge):
             "presets": presets,
             "is_video": mode in ("video", "h3_fz"),
             "is_step_based": mode in ("video", "qwen_image", "zimage"),
-            "has_training_submode": mode in ("krea2", "krea2_at", "krea2_fz", "qwen21_fz", "flux2", "flux2_fz", "anima_fz", "sdxl_fz", "zimage_fz", "h3_fz", "moss_fz"),
+            "has_training_submode": mode in ("krea2", "krea2_at", "krea2_fz", "qwen21_fz", "flux2", "flux2_fz", "anima_fz", "sdxl_fz", "zimage_fz", "h3_fz", "moss_fz", "ideogram46_fz"),
             "guide_steps": guide_steps,
         }
 
@@ -4852,6 +4921,7 @@ class ModernUIBridge(LoRAWorkbenchBridge):
         if action.startswith("open_models:"):
             mode = action.split(":", 1)[1]
             model_dirs = {
+                "ideogram46_fz": lambda: ideogram46_models.models_dir(self.core),
                 "sdxl_fz": self.core.sdxl_fz_models_dir,
                 "anima_fz": self.core.anima_fz_models_dir,
                 "krea2": self.core.krea2_models_dir,

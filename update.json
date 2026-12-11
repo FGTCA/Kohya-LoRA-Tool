@@ -1,7 +1,7 @@
 {
-  "version": "v0.19.29",
+  "version": "v0.19.30",
   "setup_url": "https://modelscope.cn/models/FGtiancai/Kohya-LoRA-Tool/resolve/master/Setup.exe",
   "setup_url_cn": "https://modelscope.cn/models/FGtiancai/Kohya-LoRA-Tool/resolve/master/Setup.exe",
-  "setup_sha256": "7392985dfaa9e0dc64e6c2a5e27b5b443840ebb5fcd0a05cc9b38a166d4cfead",
-  "notes": "安装若被拦截，请保留检测名称和安装日志；未签名提示不能单独证明文件有害，也不能据此认定杀毒检测一定是误报。\n\nv0.19.29 · 训练队列与标签对照（2026-11-30）\n- 修复 MOSS-Image 项目通过训练队列启动时被当作第一引擎项目的问题。队列与新版训练页共用训练入口，按项目设置准备图集、H3 混合媒体和学习区域。\n- 队列保留多角色和概念滑块入口，预处理后样本不足会提示原因并保留该项。独立的视频 LoRA 模式在入队列表中隐藏。\n- 标签编辑器的中文对照显示全部词典命中项。长列表可换行、滚动和选中复制，标签文件仍由原编辑框保存。\n- 修复新用户首次启用外部 MCP 时设置文件无法保存的问题，并兼容旧版误创建的空设置目录。"
+  "setup_sha256": "4ca523825d1de36491d019cebc831b53743e6ffe89db15417a2fdd6b520a3508",
+  "notes": "安装若被拦截，请保留检测名称和安装日志；未签名提示不能单独证明文件有害，也不能据此认定杀毒检测一定是误报。\n\nv0.19.30 · Ideogram 4.6 Dev LoRA（2026-12-12）\n- 新增 Ideogram 4.6 Dev 图片 LoRA 训练，支持从新版训练页启动或加入训练队列。\n- 新手引导可安装项目专用的 Fizgig v9.9.6。现有项目继续使用原来选择的引擎版本。\n- 模型管理支持选择本地 BF16 底模、文本编码器、VAE 和 V2 训练适配器。已有的 Qwen-Image-2.1 文本编码器和 FLUX.2 VAE 可复用。\n- 修复安装 CUDA 13.4 环境时，Windows 下载器请求错误的 torchvision 文件名导致安装失败的问题。"
 }

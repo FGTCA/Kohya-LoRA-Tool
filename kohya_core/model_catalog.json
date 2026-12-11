@@ -387,6 +387,30 @@
     ]
   },
   {
+    "key": "ideogram46",
+    "label": "Ideogram 4.6",
+    "variants": [
+      {
+        "key": "dev",
+        "label": "Ideogram 4.6 Dev",
+        "note": "使用 ComfyUI 格式的 BF16 底模，支持普通图片 LoRA。",
+        "preferred": {"nvidia": "fizgig"},
+        "engines": [
+          {
+            "key": "fizgig",
+            "label": "Fizgig v9.9.6",
+            "mode": "ideogram46_fz",
+            "template": "Ideogram 4.6 Dev LoRA（Fizgig）",
+            "vendors": ["nvidia"],
+            "reason": "独立 CUDA 环境，使用 Fizgig 的训练适配器。",
+            "experimental": true,
+            "min_version": "v9.9.6"
+          }
+        ]
+      }
+    ]
+  },
+  {
     "key": "moss_image",
     "label": "MOSS-Image",
     "variants": [

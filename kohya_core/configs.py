@@ -6,6 +6,7 @@
 # ---------- 双模式预设 ----------
 
 MODE_LABELS = {
+    "ideogram46_fz": "Ideogram 4.6 Dev LoRA（Fizgig）",
     "moss_fz": "MOSS-Image LoRA（Fizgig）",
     "style": "🎨 画风LoRA模式",
     "character": "👤 人物角色LoRA模式",
@@ -24,7 +25,7 @@ MODE_LABELS = {
     "qwen_image": "🖼 Qwen-Image LoRA",
     "zimage": "🖼 Z-Image LoRA",
 }
-MODE_KEYS = ["moss_fz", "style", "character", "concept", "krea2", "krea2_at", "krea2_fz", "qwen21_fz", "h3_fz", "flux2", "flux2_fz", "video", "qwen_image", "zimage", "anima_fz", "sdxl_fz", "zimage_fz"]
+MODE_KEYS = ["ideogram46_fz", "moss_fz", "style", "character", "concept", "krea2", "krea2_at", "krea2_fz", "qwen21_fz", "h3_fz", "flux2", "flux2_fz", "video", "qwen_image", "zimage", "anima_fz", "sdxl_fz", "zimage_fz"]
 
 # Qwen-Image / Z-Image 的画风/人物子模式（训练类型切换）
 AT_SUB_LABELS = {
@@ -155,6 +156,7 @@ BASE_TYPE_HINTS = {k: v["hint"] for k, v in ARCH_INFO.items()}
 _PRESET_ARCHS = ("sd15", "sdxl", "flux", "anima")
 
 _PRESET_BASE = {
+    "ideogram46_fz": {"rank": "16", "alpha": "16", "unet_lr": "1e-4", "te_lr": "0", "repeats": "1", "max_epochs": "16", "resolution": "512"},
     "moss_fz": {"rank": "16", "alpha": "16", "unet_lr": "1e-4", "te_lr": "0", "repeats": "1", "max_epochs": "50", "resolution": "512", "sample_interval": "5"},
     "style": {"rank": "12", "alpha": "6", "unet_lr": "3e-4", "te_lr": "1.5e-4", "repeats": "5", "max_epochs": "8", "resolution": "512"},
     "character": {"rank": "24", "alpha": "12", "unet_lr": "1.5e-4", "te_lr": "8e-5", "repeats": "3", "max_epochs": "6", "resolution": "512"},
@@ -229,6 +231,7 @@ PRESET_VERSION = 4
 
 RESOLUTIONS = {k: v["resolution"] for k, v in ARCH_INFO.items()}
 QUANT_MODE_OPTIONS = {
+    "ideogram46_fz": ("auto", "bf16", "int8", "nf4"),
     "moss_fz": ("auto", "bf16", "int8", "nf4"),
     "zimage_fz": ("auto", "bf16", "int8", "nf4"),
     "anima_fz": ("auto", "bf16", "int8", "nf4"),
@@ -240,7 +243,7 @@ QUANT_MODE_OPTIONS = {
     "qwen21_fz": ("auto", "bf16", "int8", "nf4"),
     "h3_fz": ("auto", "int8", "nf4", "hqq"),
 }
-MIN_IMAGES = {"moss_fz": 15, "zimage_fz": 15, "anima_fz": 15, "sdxl_fz": 15, "style": 20, "character": 15, "concept": 15, "krea2": 15, "krea2_at": 15, "krea2_fz": 15, "qwen21_fz": 5, "h3_fz": 1, "flux2": 15, "flux2_fz": 15, "video": 3, "qwen_image": 15, "zimage": 15}   # 一键训练最少可用图片/视频数
+MIN_IMAGES = {"ideogram46_fz": 15, "moss_fz": 15, "zimage_fz": 15, "anima_fz": 15, "sdxl_fz": 15, "style": 20, "character": 15, "concept": 15, "krea2": 15, "krea2_at": 15, "krea2_fz": 15, "qwen21_fz": 5, "h3_fz": 1, "flux2": 15, "flux2_fz": 15, "video": 3, "qwen_image": 15, "zimage": 15}   # 一键训练最少可用图片/视频数
 MAX_AUTO_STEPS = 12000                          # 一键训练自动约束的最大总步数（防过拟合）
 
 PARAM_LABELS = {
@@ -399,7 +402,7 @@ DATASET_TIPS = {
     "zimage": "📌 数据集提示：15~30 张同一人物/风格图片。此入口训练 Z-Image Base；支持完整 Diffusers 目录或 BF16 / FP16 拆分权重。请用相同 Base 底模验证 LoRA；Turbo 请新建项目选择 Fizgig。",
 }
 
-OUTPUT_NAMES = {"moss_fz": "moss_image_lora", "zimage_fz": "zimage_turbo_fizgig_lora", "anima_fz": "anima_fizgig_lora", "sdxl_fz": "sdxl_fizgig_lora", "style": "anime_style_lora", "character": "character_lora", "concept": "concept_lora", "krea2": "krea2_lora", "krea2_at": "krea2_at_lora", "krea2_fz": "krea2_fizgig_lora", "qwen21_fz": "qwen21_fizgig_lora", "h3_fz": "h3_fizgig_lora", "flux2": "flux2_lora", "flux2_fz": "flux2_fizgig_lora", "video": "h3_video_lora", "qwen_image": "qwen_image_lora", "zimage": "zimage_lora"}
+OUTPUT_NAMES = {"ideogram46_fz": "ideogram46_fizgig_lora", "moss_fz": "moss_image_lora", "zimage_fz": "zimage_turbo_fizgig_lora", "anima_fz": "anima_fizgig_lora", "sdxl_fz": "sdxl_fizgig_lora", "style": "anime_style_lora", "character": "character_lora", "concept": "concept_lora", "krea2": "krea2_lora", "krea2_at": "krea2_at_lora", "krea2_fz": "krea2_fizgig_lora", "qwen21_fz": "qwen21_fizgig_lora", "h3_fz": "h3_fizgig_lora", "flux2": "flux2_lora", "flux2_fz": "flux2_fizgig_lora", "video": "h3_video_lora", "qwen_image": "qwen_image_lora", "zimage": "zimage_lora"}
 # ---------- 新手引导步骤（数据驱动，按模式渲染） ----------
 # 每步：id(唯一) / label(显示文案) / btn(按钮文字) / check(完成判定类型) / act(GUI 动作方法名) / tip(悬停提示)
 # check 类型：
@@ -639,6 +642,13 @@ GUIDE_STEPS["zimage_fz"] = [
 MODE_SHORT["moss_fz"] = "MOSS-Image(Fizgig)"
 for _key in ("global_pos", "global_neg", "quant_mode", "blocks_to_swap", "optimizer", "compile", "repeats", "max_epochs"):
     PARAM_SCOPE[_key] = (*PARAM_SCOPE[_key], "moss_fz")
+GUIDE_STEPS["ideogram46_fz"] = [
+    {"id": "env", "label": "① 环境准备", "btn": "去准备", "check": "env", "act": "cmd_env", "tip": "准备 Python / Git。"},
+    {"id": "fizgig", "label": "② Fizgig v9.9.6", "btn": "配置环境", "check": "fizgig", "act": "cmd_install_ideogram46_fizgig", "tip": "安装 Ideogram 4.6 专用的 Windows CUDA 环境。"},
+    {"id": "ideogram46_models", "label": "③ 模型与组件", "btn": "配置模型", "check": "ideogram46_models", "act": "cmd_dl_ideogram46_models", "tip": "选择已有文件，或从官方页面下载。"},
+    {"id": "raw", "label": "④ 图集与标签", "btn": "去选择", "check": "raw", "act": "cmd_pick_raw", "tip": "选择至少 15 张训练图片。"},
+]
+
 GUIDE_STEPS["moss_fz"] = [
     {"id":"env", "label":"① 环境准备", "btn":"去准备", "check":"env", "act":"cmd_env", "tip":"准备 Python / Git。"},
     {"id":"fizgig", "label":"② Fizgig v8.9.6", "btn":"配置环境", "check":"fizgig", "act":"cmd_install_fizgig", "tip":"MOSS-Image 使用独立版本源码。"},

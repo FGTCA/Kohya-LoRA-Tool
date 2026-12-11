@@ -1549,7 +1549,7 @@ class App:
 
         row2 = ctk.CTkFrame(top, fg_color="transparent"); row2.pack(fill="x", pady=(10, 0))
         # 训练模式改由侧边栏「引擎导航」选择（方案A）；下拉保留供程序内部同步、不再显示
-        self.mode_combo = ctk.CTkComboBox(row2, values=[core.MODE_LABELS[k] for k in core.MODE_KEYS], width=180, height=30,
+        self.mode_combo = ctk.CTkComboBox(row2, values=[core.MODE_LABELS[k] for k in core.MODE_KEYS if k != "ideogram46_fz"], width=180, height=30,
                                           fg_color=CARD2, border_color=BORDER, button_color=CARD2, button_hover_color="#3a4150",
                                           text_color=TXT, font=ui_font(FONT_BODY), dropdown_font=ui_font(FONT_BODY),
                                           dropdown_fg_color=CARD2, dropdown_hover_color="#3a4150",
@@ -2424,6 +2424,9 @@ class App:
         if not data:
             messagebox.showwarning(core.APP_NAME, f"项目「{name}」不存在或已损坏。")
             self._build_home()
+            return
+        if data.get("mode") == "ideogram46_fz":
+            messagebox.showinfo(core.APP_NAME, "请在新版训练页打开 Ideogram 4.6 项目。")
             return
         try:
             self._apply_project_data(data)

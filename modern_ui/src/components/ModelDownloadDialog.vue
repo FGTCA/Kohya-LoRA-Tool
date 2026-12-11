@@ -136,6 +136,8 @@ async function selectLocal(item: ModelDownloadItem, action: 'select' | 'default'
          ? await api.select_moss_component(props.projectName, item.key, action === 'disable' ? 'default' : action)
          : props.mode === 'qwen21_fz'
          ? await api.select_qwen21_fz_component(props.projectName, item.key, action)
+         : props.mode === 'ideogram46_fz'
+         ? await api.select_ideogram46_component(props.projectName, item.key, action === 'disable' ? 'default' : action)
          : props.mode === 'zimage_fz'
          ? await api.select_zimage_fz_component(props.projectName, item.key, action === 'disable' ? 'default' : action)
          : await api.select_h3_component(props.projectName, item.key, action)
@@ -233,7 +235,8 @@ onUnmounted(stopPolling)
             </div>
             <div class="asset-actions">
             <button v-if="item.local_select" class="asset-download" type="button" :disabled="busy" @click="selectLocal(item)">选择本地文件</button>
-            <button class="asset-download" type="button" :disabled="item.present || busy" :title="item.present ? '该文件已存在' : item.url" @click="download(item)">
+            <a v-if="item.official_url && !item.present" class="asset-download asset-link" :href="item.official_url" target="_blank" rel="noopener noreferrer">打开下载页</a>
+            <button v-else class="asset-download" type="button" :disabled="item.present || busy" :title="item.present ? '该文件已存在' : item.url" @click="download(item)">
               {{ item.present ? '已就绪' : running && taskKey === item.key ? '下载中…' : item.part_size ? '继续下载' : '下载' }}
             </button>
             </div>
@@ -293,6 +296,7 @@ onUnmounted(stopPolling)
 .asset-copy span { overflow: hidden; color: var(--tone-838a95); font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
 .asset-copy small { color: var(--tone-a99f83); font-size: 9px; }
 .asset-download, .asset-primary, .asset-secondary { min-width: 66px; min-height: 28px; padding: 0 8px; border: 1px solid var(--tone-3c424b); border-radius: 4px; color: var(--tone-b9bec7); background: transparent; font-size: 10px; cursor: pointer; }
+.asset-link { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
 .asset-download:hover:not(:disabled), .asset-secondary:hover { border-color: var(--tone-575e69); background: var(--tone-2d3139); }
 .asset-download:disabled, .asset-primary:disabled { opacity: .48; cursor: wait; }
 .assets-loading { display: flex; align-items: center; gap: 8px; min-height: 90px; color: var(--tone-999fa9); font-size: 11px; }

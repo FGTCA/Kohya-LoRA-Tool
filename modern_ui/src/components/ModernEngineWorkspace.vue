@@ -67,9 +67,10 @@ const mossTrainingBase = computed({
 const isKrea2 = computed(() => props.mode === 'krea2_fz')
 const componentVersionPending = computed(() => draft.fizgig_version !== props.details.fizgig_version)
 const isFizgig = computed(() => props.mode.endsWith('_fz'))
-const isV7 = computed(() => isFizgig.value && (props.details.fizgig_standard_versions || ['v7.0.1', 'v7.3.1', 'v8.5.0', 'v8.9.6']).includes(draft.fizgig_version))
+const isV7 = computed(() => isFizgig.value && (props.details.fizgig_standard_versions || ['v7.0.1', 'v7.3.1', 'v8.5.0', 'v8.9.6', 'v9.9.6']).includes(draft.fizgig_version))
 const supported = (key: string) => key === 'global_neg' && props.mode === 'zimage_fz' ? false : isFizgig.value && ['optimizer','compile','global_pos','global_neg'].includes(key) ? isV7.value : Boolean(props.details.supports?.[key])
 const versions = computed(() => {
+  if (props.mode === 'ideogram46_fz') return props.details.fizgig_compatible_versions || ['v9.9.6']
   const allowed = props.details.fizgig_compatible_versions || (props.mode === 'moss_fz' ? ['v8.5.0', 'v8.9.6'] : props.mode === 'zimage_fz' ? ['v7.3.1', 'v8.9.6'] : isMulti.value || ['anima_fz', 'sdxl_fz'].includes(props.mode) ? ['v7.0.1', 'v7.3.1', 'v8.9.6'] : ['v6.5.0', 'v7.0.1', 'v7.3.1', 'v8.9.6'])
   return [...new Set([draft.fizgig_version, ...(props.details.fizgig_versions || []), props.details.fizgig_target_version || 'v8.9.6'])].filter(v => v && allowed.includes(v))
 })
@@ -83,7 +84,15 @@ const officialQwenPreset = computed(() => props.mode === 'qwen21_fz')
 const isH3Fizgig = computed(() => props.mode === 'h3_fz')
 const engineUpdateAction = computed(() => String(props.details.engine_key || '').includes('fizgig') ? 'fizgig_engine_update' : 'at_engine_update')
 const assetReady = computed(() => props.details.missing_models.length === 0)
-const modelAction = computed(() => isKrea2.value ? 'cmd_dl_krea2_models' : props.mode === 'moss_fz' ? 'cmd_dl_moss_models' : props.mode === 'zimage_fz' ? 'cmd_dl_zimage_fz_models' : `open_models:${props.mode}`)
+const modelAction = computed(() => {
+  const componentActions: Record<string, string> = {
+    krea2_fz: 'cmd_dl_krea2_models',
+    moss_fz: 'cmd_dl_moss_models',
+    zimage_fz: 'cmd_dl_zimage_fz_models',
+    ideogram46_fz: 'cmd_dl_ideogram46_models',
+  }
+  return componentActions[props.mode] || `open_models:${props.mode}`
+})
 const intervalUnit = (key: 'save_every' | 'sample_interval') => props.details.interval_units?.[key] === 'epochs' ? '轮' : '步'
 const intervalTooltip = (key: 'save_every' | 'sample_interval') => props.details.interval_hints?.[key] || (key === 'save_every'
   ? props.details.interval_units?.[key] === 'epochs' ? legacyTooltips.saveEveryEpochs : legacyTooltips.saveEverySteps
@@ -382,7 +391,7 @@ const isAmdGpu = computed(() => String(props.details.gpu_vendor || '').toLowerCa
             <strong :title="details.asset_dir || undefined">{{ details.asset_dir || '由引擎按配置管理' }}</strong>
             <small v-if="details.missing_models.length">缺少：{{ details.missing_models.join('、') }}</small>
           </div>
-          <button v-if="!isKrea2" class="engine-button compact" type="button" @click="requestAction(modelAction)">{{ ['zimage_fz','moss_fz'].includes(mode) ? '配置模型 / 组件' : '打开模型目录' }}</button>
+          <button v-if="!isKrea2" class="engine-button compact" type="button" @click="requestAction(modelAction)">{{ modelAction.startsWith('cmd_dl_') ? '配置模型 / 组件' : '打开模型目录' }}</button>
         </section>
 
         <div v-if="isMulti"><TrainingFocusControl v-if="supported('loss_masks') || draft.mask_mode !== 'off'" :project-name="project.name" :desktop="desktop" :multi="isMulti" :mode="draft.mask_mode" :source="draft.mask_source" :floor="draft.mask_floor" :overwrite-auto="draft.mask_overwrite_auto" :disabled="Boolean(componentBusy || componentVersionPending)" @change="(key, value) => { Object.assign(draft, { [key]: value }); markParam(key) }" @generate="requestAction('masks')" @edit="requestAction('mask_editor')" /></div>
@@ -472,7 +481,7 @@ const isAmdGpu = computed(() => String(props.details.gpu_vendor || '').toLowerCa
           <button v-if="mode === 'krea2' || mode === 'krea2_fz'" class="engine-utility" type="button" :title="legacyTooltips.krea2Guide" @click="requestAction('krea2_guide')">Krea2 使用引导</button>
           <button v-if="mode === 'flux2' || mode === 'flux2_fz'" class="engine-utility" type="button" :title="legacyTooltips.flux2Guide" @click="requestAction('flux2_guide')">FLUX.2 使用引导</button>
           <button v-if="isVideo && !isH3Fizgig" class="engine-utility" type="button" :title="legacyTooltips.h3Guide" @click="requestAction('h3_guide')">H3 视频引导</button>
-          <button v-if="!isKrea2" class="engine-utility" type="button" title="配置当前训练模式的模型文件。" @click="requestAction(modelAction)">{{ ['zimage_fz','moss_fz'].includes(mode) ? '配置模型 / 组件' : '打开模型目录' }}</button>
+          <button v-if="!isKrea2" class="engine-utility" type="button" title="配置当前训练模式的模型文件。" @click="requestAction(modelAction)">{{ modelAction.startsWith('cmd_dl_') ? '配置模型 / 组件' : '打开模型目录' }}</button>
           <template v-if="isVideo && !isH3Fizgig">
             <button class="engine-utility" type="button" title="为没有字幕的视频生成占位 txt（内容=触发词），避免训练缺字幕报错；建议之后手动改成具体描述。" @click="requestAction('video_caption_stub')">一键生成占位字幕</button>
             <button class="engine-utility" type="button" title="用 Qwen2.5-VL 自动给视频生成英文描述（首次下载模型约 6~7GB，已有 txt 的会跳过）。" @click="requestAction('video_caption')">AI 自动描述</button>

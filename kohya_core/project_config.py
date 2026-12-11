@@ -71,7 +71,10 @@ def training_params(core, config, project_name):
         except (TypeError, ValueError, OverflowError):
             return default
 
-    if mode.endswith('_fz'):
+    if mode == 'ideogram46_fz':
+        from .fizgig_engine import IDEOGRAM_VERSION
+        params_version = str(stored.get('fizgig_version') or IDEOGRAM_VERSION)
+    elif mode.endswith('_fz'):
         params_version = str(stored.get('fizgig_version') or ('v8.5.0' if mode == 'moss_fz' else 'v7.3.1' if mode == 'zimage_fz' else 'v7.0.1' if mode in ('anima_fz', 'sdxl_fz') else 'v6.5.0'))
     else:
         params_version = ''
@@ -146,6 +149,9 @@ def training_params(core, config, project_name):
     if mode == "zimage":
         from kohya_core.zimage_models import settings
         params["at_model"] = settings(core, config)
+    if mode == "ideogram46_fz":
+        from .ideogram46_models import settings
+        params["ideogram46_models"] = settings(config)
     if mode == "krea2_fz":
         from .krea2_models import settings
         params["krea2_models"] = settings(config)
@@ -207,7 +213,7 @@ _TRAINERS = {
     'flux2': 'train_flux2', 'flux2_fz': 'train_flux2_fizgig',
     'qwen21_fz': 'train_qwen21_fizgig', 'h3_fz': 'train_h3_fizgig', 'video': 'train_video',
     'anima_fz': 'train_fizgig_lora', 'sdxl_fz': 'train_fizgig_lora',
-    'zimage_fz': 'train_fizgig_lora', 'moss_fz': 'train_fizgig_lora',
+    'zimage_fz': 'train_fizgig_lora', 'moss_fz': 'train_fizgig_lora', 'ideogram46_fz': 'train_fizgig_lora',
 }
 
 

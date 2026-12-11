@@ -7,10 +7,11 @@ import os
 from pathlib import Path
 import re
 import time
-from .fizgig_engine import VERSION, COMMIT, MIRROR, SUPPORTED_STANDARD as SUPPORTED_V7, MOSS_VERSION, SUPPORTED_MOSS, SUPPORTED_ZIMAGE, LATEST_VERSION, source_commit, source_version, _env, _sha, _write
+from .fizgig_engine import VERSION, COMMIT, MIRROR, SUPPORTED_STANDARD as SUPPORTED_V7, MOSS_VERSION, SUPPORTED_MOSS, SUPPORTED_ZIMAGE, LATEST_VERSION, IDEOGRAM_VERSION, compatible_versions, source_commit, source_version, _env, _sha, _write
 
 FAMILIES = {"krea2_fz": "krea2", "flux2_fz": "klein", "qwen21_fz": "qwen_image21",
-            "h3_fz": "minimax", "anima_fz": "anima", "sdxl_fz": "sdxl", "zimage_fz": "zimage", "moss_fz": "moss_image"}
+            "h3_fz": "minimax", "anima_fz": "anima", "sdxl_fz": "sdxl", "zimage_fz": "zimage", "moss_fz": "moss_image",
+            "ideogram46_fz": "ideogram46"}
 
 
 def models_dir(core, family):
@@ -22,6 +23,9 @@ def models_dir(core, family):
 
 def models(core, family, params=None):
     params = params or {}
+    if family == "ideogram46":
+        from .ideogram46_models import files, settings
+        return files(core, settings(params))
     if family == "moss_image":
         from .moss_models import files, settings, quantized_encoder_supported, training_key
         result = files(core, settings(params), allow_quant=quantized_encoder_supported(params))
@@ -72,6 +76,9 @@ def models(core, family, params=None):
 
 
 def missing(core, family, params=None):
+    if family == "ideogram46":
+        from .ideogram46_models import missing as missing_ideogram, settings
+        return missing_ideogram(core, settings(params))
     files = models(core, family, params)
     if family == "moss_image":
         from .moss_models import missing as missing_moss, settings, quantized_encoder_supported, training_key
@@ -129,7 +136,7 @@ def _validate(core, family, files, version=None, moss_train_sft=False):
     if family == "moss_image" and moss_train_sft and version != LATEST_VERSION:
         raise RuntimeError("MOSS SFT LoRA 训练需要 Fizgig v8.9.6，请切换引擎版本。")
     required = ("dit", "te", "vae")
-    if family in ("qwen_image21", "zimage") or (family == "minimax" and files.get("training_adapter")):
+    if family in ("qwen_image21", "zimage", "ideogram46") or (family == "minimax" and files.get("training_adapter")):
         required += ("training_adapter",)
     for key in required:
         path = files.get(key)
@@ -155,6 +162,9 @@ def _validate(core, family, files, version=None, moss_train_sft=False):
 def validate_base(core, family, checkpoint):
     if not core._safetensors_complete(checkpoint):
         raise RuntimeError("模型文件不完整或损坏，请重新下载。")
+    if family == "ideogram46":
+        from .ideogram46_models import validate
+        validate(core, checkpoint, "dit")
     if family == "zimage":
         from .zimage_fizgig import validate
         validate(checkpoint, "dit")
@@ -262,6 +272,12 @@ def train_lora(core, record, logf, mode, params, vram_gb, resume_from, progress)
     from .fizgig_engine import ensure_preview_offloading
     ensure_preview_offloading(record, logf)
     family = FAMILIES[mode]
+    if (version == IDEOGRAM_VERSION or family == "ideogram46") and version not in compatible_versions(mode):
+        raise RuntimeError("Ideogram 4.6 需要独立的 Fizgig " + IDEOGRAM_VERSION + " 运行环境。")
+    if family == "ideogram46" and core.detect_gpu_vendor() != "nvidia":
+        raise RuntimeError("Ideogram 4.6 的 Windows 测试接入需要 NVIDIA CUDA。")
+    if family == "ideogram46" and record.get("backend") != "nvidia":
+        raise RuntimeError("Fizgig %s 安装尚未完成，请从项目引导完成环境验证。" % version)
     if family == "moss_image" and version not in SUPPORTED_MOSS:
         raise RuntimeError("MOSS-Image 需要 Fizgig " + " / ".join(SUPPORTED_MOSS))
     if family == "zimage" and version not in SUPPORTED_ZIMAGE:
@@ -385,7 +401,7 @@ def train_lora(core, record, logf, mode, params, vram_gb, resume_from, progress)
         run_identity["ema_decay"] = ema_decay
     if custom_schedule:
         run_identity["lr_schedule"] = lr_spec
-    if family == "zimage" or (family == "minimax" and files.get("training_adapter")):
+    if family in ("zimage", "ideogram46") or (family == "minimax" and files.get("training_adapter")):
         adapter_path = Path(files["training_adapter"])
         run_identity["training_adapter"] = [str(adapter_path.resolve()), adapter_path.stat().st_size, adapter_path.stat().st_mtime_ns]
     if family == "minimax":
@@ -428,7 +444,7 @@ def train_lora(core, record, logf, mode, params, vram_gb, resume_from, progress)
         env["FIZGIG_LOCAL_HELPERS"] = json.dumps({repo: folder})
         if family == "anima": env["FIZGIG_ANIMA_HELPER_DIR"] = folder
         if family == "sdxl": env["FIZGIG_SDXL_CONFIG_DIR"] = folder
-    if family == "qwen_image21":
+    if family in ("qwen_image21", "ideogram46"):
         env["FIZGIG_QWEN21_PROCESSOR_DIR"] = str(Path(core._ensure_at_image_qwen21_assets(logf)) / "processor")
     enabled = core._sample_preview_enabled(params, vram_gb)
     planned_preview = preview_prompts(dict(params, mode=mode), subsets) if enabled else None
@@ -513,7 +529,7 @@ def train_lora(core, record, logf, mode, params, vram_gb, resume_from, progress)
     if enabled:
         prompt_lines, prompt_source = planned_preview
         prompts = cache / "sample_prompts.txt"; prompts.write_text("\n".join(prompt_lines) + "\n", encoding="utf-8")
-        steps, cfg = ((30, 4.5) if family == "anima" else (30, 3.0) if family == "sdxl" else (8, 1.0) if family == "zimage" else (30, 4.0) if family == "moss_image" else (20, 3.5))
+        steps, cfg = ((30, 4.5) if family == "anima" else (30, 3.0) if family == "sdxl" else (8, 1.0) if family == "zimage" else (12, 1.0) if family == "ideogram46" else (30, 4.0) if family == "moss_image" else (20, 3.5))
         cmd += ["--sample_prompts", str(prompts), "--sample_every_n_epochs", str(sample_epochs),
                 "--sample_width", str(resolution), "--sample_height", str(resolution),
                 "--sample_steps", str(steps), "--sample_cfg_scale", str(cfg),

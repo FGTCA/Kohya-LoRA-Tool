@@ -162,7 +162,7 @@ except Exception:  # pragma: no cover
 
 APP_NAME = "Kohya-SS LoRA 一键工具（画风 / 人物）"
 # 应用版本号：安装包/窗口标题/关于 共用；发布新包时同步更新这里和 installer.iss
-APP_VERSION = "0.19.29"
+APP_VERSION = "0.19.30"
 
 # ---------- 配色主题（Material 浅色） ----------
 INDIGO = "#5B5FE6"
@@ -1242,7 +1242,7 @@ def _preinstall_torch(vpy, kdir, logf=print, torch_ver="2.7.0", tv_ver="0.22.0",
 
     pip 直接下载大轮子（2~3GB）无断点续传，国内网络一断就 IncompleteRead/卡死。
     这里从阿里云/上海交大双国内镜像断点续传到数据目录缓存，再从本地装进 venv。
-    返回 True=成功；失败抛 RuntimeError，由调用方向用户提示稍后重试，不回退海外源。
+    返回 True=成功；失败抛 RuntimeError。CUDA 13.4 可使用官方源作为备用。
     """
     tag = None
     try:
@@ -1261,11 +1261,15 @@ def _preinstall_torch(vpy, kdir, logf=print, torch_ver="2.7.0", tv_ver="0.22.0",
         MODELSCOPE_PTW_MIRROR,
         "https://mirrors.aliyun.com/pytorch-wheels/%s" % cu,
     ]
+    if cu == "cu134" and not _off:
+        bases.append("https://download.pytorch.org/whl/%s" % cu)
     if _off:
         logf("[%s] 已启用「官方源优先」：先走 PyTorch 官方下载（需开代理），国内镜像仍作备用" % label)
+    # The CUDA 13.4 Windows torchvision wheel is shared across Python versions.
+    vision_tag = "py3-none" if (tv_ver, cu) == ("0.29.2", "cu134") else f"{tag}-{tag}"
     wheels = [
         ("torch-%s%%2B%s-%s-%s-win_amd64.whl" % (torch_ver, cu, tag, tag), 1_000_000_000),
-        ("torchvision-%s%%2B%s-%s-%s-win_amd64.whl" % (tv_ver, cu, tag, tag), 5_000_000),
+        ("torchvision-%s%%2B%s-%s-win_amd64.whl" % (tv_ver, cu, vision_tag), 5_000_000),
     ]
     if xf_ver:
         wheels.append(("xformers-%s-%s-%s-win_amd64.whl" % (xf_ver, tag, tag), 50_000_000))
@@ -6126,8 +6130,9 @@ def _fizgig_verify(vpy, fz_dir, logf=print, backend="nvidia"):
             if not _kok:
                 raise RuntimeError(_kdetail)
         from kohya_core.fizgig_engine import source_version, VERSION, SUPPORTED_STANDARD as SUPPORTED_V7, cli_ready
-        if source_version(fz_dir) in SUPPORTED_V7:
-            cli_ready(sys.modules[__name__], {"python": vpy, "source": fz_dir, "backend": backend})
+        version = source_version(fz_dir)
+        if version in SUPPORTED_V7:
+            cli_ready(sys.modules[__name__], {"python": vpy, "source": fz_dir, "backend": backend, "version": version})
         elif _fizgig_source_current(fz_dir):
             _fizgig_v65_cli_ready(vpy, fz_dir, backend)
         else:
@@ -9838,8 +9843,8 @@ def _warn_alloc_conf(logf):
 
 _INTERVAL_PARAM_KEYS = ("save_every", "sample_interval")
 _INTERVAL_EPOCH_MODES = {
-    "save_every": frozenset(("krea2", "krea2_fz", "flux2", "flux2_fz", "qwen21_fz", "h3_fz", "anima_fz", "sdxl_fz", "zimage_fz", "moss_fz")),
-    "sample_interval": frozenset(("krea2_fz", "flux2_fz", "qwen21_fz", "h3_fz", "anima_fz", "sdxl_fz", "zimage_fz", "moss_fz")),
+    "save_every": frozenset(("krea2", "krea2_fz", "flux2", "flux2_fz", "qwen21_fz", "h3_fz", "anima_fz", "sdxl_fz", "zimage_fz", "moss_fz", "ideogram46_fz")),
+    "sample_interval": frozenset(("krea2_fz", "flux2_fz", "qwen21_fz", "h3_fz", "anima_fz", "sdxl_fz", "zimage_fz", "moss_fz", "ideogram46_fz")),
 }
 
 
@@ -9960,7 +9965,7 @@ def rollback_fizgig_engine(logf=print):
 
 
 def train_fizgig_lora(logf=print, mode="krea2_fz", params=None, vram_gb=None, resume_from=None, progress=None):
-    from kohya_core.fizgig_engine import use_runtime, VERSION, SUPPORTED_STANDARD as SUPPORTED_V7
+    from kohya_core.fizgig_engine import use_runtime, VERSION, IDEOGRAM_VERSION, SUPPORTED_STANDARD as SUPPORTED_V7
     from kohya_core.fizgig_adapter import train_lora
     params = dict(params or {})
     if mode == "krea2_fz" and "krea2_models" not in params:
@@ -9975,6 +9980,11 @@ def train_fizgig_lora(logf=print, mode="krea2_fz", params=None, vram_gb=None, re
     if mode == "moss_fz" and "moss_models" not in params:
         from kohya_core.moss_models import settings
         params["moss_models"] = settings(load_project(params.get("project")) if params.get("project") else None)
+    if mode == "ideogram46_fz":
+        from kohya_core.ideogram46_models import settings
+        params.setdefault("fizgig_version", IDEOGRAM_VERSION)
+        if "ideogram46_models" not in params:
+            params["ideogram46_models"] = settings(load_project(params.get("project")) if params.get("project") else None)
     if params.get("training_kind") == "slider":
         from kohya_core.slider_training import train as train_slider
         if resume_from: raise ValueError("滑块首版尚未开放续训，请从头训练。")

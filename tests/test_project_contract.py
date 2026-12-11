@@ -47,6 +47,7 @@ class ProjectContractTests(unittest.TestCase):
             'qwen21_fz': 'train_qwen21_fizgig', 'h3_fz': 'train_h3_fizgig',
             'anima_fz': 'train_fizgig_lora', 'sdxl_fz': 'train_fizgig_lora',
             'zimage_fz': 'train_fizgig_lora', 'moss_fz': 'train_fizgig_lora',
+            'ideogram46_fz': 'train_fizgig_lora',
         }
         self.assertEqual(set(expected), set(core.MODE_LABELS) - {'video'})
 

@@ -22,10 +22,16 @@ LATEST_VERSION = "v8.9.6"
 LATEST_COMMIT = "a62e644e0bd954240a26b619cf307db4ac64a390"
 LATEST_ARCHIVE_SHA256 = "676d734f272c508e7df1009fff0b3f016c68f0bb58b82cfad79b27ed7d6017ae"
 LATEST_ARCHIVE_BYTES = 21379445
+IDEOGRAM_VERSION = "v9.9.6"
+IDEOGRAM_COMMIT = "a35d7c0cefcaf9ee8b4d375e005de57b3c8ee1d6"
+IDEOGRAM_ARCHIVE_SHA256 = "42ca62653769663d6d33096e4deaed957f5d8d6f771f98ca2e363d0c1e99760e"
+IDEOGRAM_ARCHIVE_BYTES = 31984016
+IDEOGRAM_TORCH = ("2.15.0", "0.29.2", "cu134")
+IDEOGRAM_NVIDIA_DEPS = "bitsandbytes==0.50.2 triton-windows==3.7.0.post26 pillow==13.0.0"
 # VERSION / COMMIT retain the v7 source identity for legacy callers and caches.
 SUPPORTED_V7 = (LEGACY_V7, VERSION, LATEST_VERSION)
 MOSS_VERSION = "v8.5.0"
-SUPPORTED_STANDARD = (LEGACY_V7, VERSION, MOSS_VERSION, LATEST_VERSION)
+SUPPORTED_STANDARD = (LEGACY_V7, VERSION, MOSS_VERSION, LATEST_VERSION, IDEOGRAM_VERSION)
 SUPPORTED_MOSS = (MOSS_VERSION, LATEST_VERSION)
 SUPPORTED_ZIMAGE = (VERSION, LATEST_VERSION)
 MOSS_COMMIT = "75d54881e466c9b7f436e2e397437a8bdc38f2e1"
@@ -60,19 +66,25 @@ MOSS_REQUIRED = ("requirements.txt", "src/fizgig/families/train.py", "src/fizgig
 
 LATEST_REQUIRED = tuple(dict.fromkeys((*REQUIRED, *MOSS_REQUIRED,
     "src/fizgig/dataset/masks.py", "src/fizgig/dataset/automask.py")))
+IDEOGRAM_REQUIRED = ("requirements.txt", "src/fizgig/families/train.py", "src/fizgig/families/cache.py",
+                     "src/fizgig/families/registry.py", "src/fizgig/families/ideogram46.py",
+                     "src/fizgig/ideogram46/driver.py", "src/fizgig/ideogram46/embedder.py",
+                     "src/fizgig/ideogram46/model.py", "src/fizgig/qwen_image21/embedder.py")
 
 
 def target_version(mode):
-    return LATEST_VERSION
+    return IDEOGRAM_VERSION if mode == "ideogram46_fz" else LATEST_VERSION
 
 
 def legacy_project_version(mode):
     """An omitted version in an existing project must retain its original runtime."""
-    return (MOSS_VERSION if mode == "moss_fz" else VERSION if mode == "zimage_fz"
+    return (IDEOGRAM_VERSION if mode == "ideogram46_fz" else MOSS_VERSION if mode == "moss_fz" else VERSION if mode == "zimage_fz"
             else LEGACY_V7 if mode in ("anima_fz", "sdxl_fz") else "v6.5.0")
 
 
 def compatible_versions(mode, multi=False):
+    if mode == "ideogram46_fz":
+        return (IDEOGRAM_VERSION,)
     if mode == "moss_fz":
         return SUPPORTED_MOSS
     if mode == "zimage_fz":
@@ -83,20 +95,28 @@ def compatible_versions(mode, multi=False):
 
 
 def required_files(version):
+    if version == IDEOGRAM_VERSION:
+        return IDEOGRAM_REQUIRED
     return (LATEST_REQUIRED if version == LATEST_VERSION else MOSS_REQUIRED if version == MOSS_VERSION
             else OLD_REQUIRED if version == LEGACY_V7 else REQUIRED)
 
 
 def source_commit(version):
+    if version == IDEOGRAM_VERSION:
+        return IDEOGRAM_COMMIT
     return (LATEST_COMMIT if version == LATEST_VERSION else MOSS_COMMIT if version == MOSS_VERSION
             else OLD_COMMIT if version == LEGACY_V7 else COMMIT)
 
 
 def _adapter_revision(version):
+    if version == IDEOGRAM_VERSION:
+        return 1
     return 5 if version == LATEST_VERSION else 4 if version == MOSS_VERSION else 2 if version == LEGACY_V7 else 3
 
 
 def _archive_identity(version):
+    if version == IDEOGRAM_VERSION:
+        return IDEOGRAM_ARCHIVE_BYTES, IDEOGRAM_ARCHIVE_SHA256
     if version == LATEST_VERSION:
         return LATEST_ARCHIVE_BYTES, LATEST_ARCHIVE_SHA256
     if version == MOSS_VERSION:
@@ -195,7 +215,7 @@ def update_status(core):
         if version not in ("v6.5.0", *SUPPORTED_STANDARD):
             continue
         candidate = runtime(core, version)
-        if Path(candidate["python"]).is_file() and source_version(candidate["source"]) == version:
+        if (version != IDEOGRAM_VERSION or candidate.get("backend") == "nvidia") and Path(candidate["python"]).is_file() and source_version(candidate["source"]) == version:
             versions.append(version)
     return {"installed": installed, "update_available": installed and not current,
             "target_version": LATEST_VERSION, "current_version": record.get("version") or "待识别",
@@ -204,7 +224,7 @@ def update_status(core):
 
 
 def download(core, logf, version=LATEST_VERSION):
-    if version not in (VERSION, MOSS_VERSION, LATEST_VERSION):
+    if version not in (VERSION, MOSS_VERSION, LATEST_VERSION, IDEOGRAM_VERSION):
         raise ValueError("此版本没有自动安装通道：" + version)
     size, digest = _archive_identity(version)
     sources = SOURCES if version == VERSION else (
@@ -212,7 +232,7 @@ def download(core, logf, version=LATEST_VERSION):
         ("GitHub 加速镜像", "https://ghfast.top/https://github.com/shootthesound/Fizgig/archive/" + source_commit(version) + ".zip", False),
         ("GitHub 官方源", "https://codeload.github.com/shootthesound/Fizgig/zip/" + source_commit(version), False),
     )
-    if version == LATEST_VERSION:
+    if version in (LATEST_VERSION, IDEOGRAM_VERSION):
         sources = tuple(item for item in sources if not item[2])
     path = Path(core._engine_source_cache_dir()) / ("fizgig-%s.zip" % version)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -260,6 +280,18 @@ def _deploy(core, archive, source, version=LATEST_VERSION):
 
 def _patch_helpers(source, version=VERSION):
     """Use prepared local configs; patches are pinned, narrow, and fail closed."""
+    if version == IDEOGRAM_VERSION:
+        _patch_qwen_processor(source)
+        path = source / "src/fizgig/families/train.py"
+        text = path.read_text(encoding="utf-8")
+        anchor = '"optimizer": optimizer.__class__.__name__, **(extra or {})}, f)'
+        if text.count(anchor) != 1:
+            raise RuntimeError("Fizgig Ideogram 续训接口变化，已停止部署。")
+        replacement = ('"optimizer": optimizer.__class__.__name__, **(extra or {}),\n'
+                       '                   "kohya_runtime": json.loads(os.environ.get("FIZGIG_KOHYA_RUNTIME", "{}")),\n'
+                       '                   "kohya_complete": epoch >= int(os.environ.get("FIZGIG_KOHYA_TARGET_EPOCHS", "2147483647"))}, f)')
+        _patch_snapshot_directory(path, text.replace(anchor, replacement), version)
+        return
     if version == MOSS_VERSION:
         return _patch_moss_source(source)
     if version == LATEST_VERSION:
@@ -305,17 +337,7 @@ def _patch_helpers(source, version=VERSION):
     # Prepared config failures must be reported instead of silently contacting the Hub.
     text = text.replace("        except Exception:\n            pass", "        except Exception:\n            raise")
     path.write_text(text, encoding="utf-8")
-    path = source / "src/fizgig/qwen_image21/embedder.py"
-    text = path.read_text(encoding="utf-8")
-    marker = 'tokenizer_dir = tokenizer_dir or os.environ.get("FIZGIG_QWEN21_PROCESSOR_DIR")'
-    if marker not in text:
-        anchor = "        self.tokenizer = (AutoTokenizer.from_pretrained(tokenizer_dir) if tokenizer_dir else\n"
-        if text.count(anchor) != 1:
-            raise RuntimeError("Fizgig Qwen processor 接口变化，已保留旧引擎。")
-        text = text.replace(anchor, "        " + marker + "\n" + anchor)
-        path.write_text(text, encoding="utf-8")
-
-
+    _patch_qwen_processor(source)
     # Bind metadata to each snapshot, rather than a mutable output-level marker.
     path = source / "src/fizgig/families/train.py"
     text = path.read_text(encoding="utf-8")
@@ -323,6 +345,22 @@ def _patch_helpers(source, version=VERSION):
     if text.count(anchor) != 1:
         raise RuntimeError("Fizgig 续训快照接口变化。")
     text = text.replace(anchor, '"architecture": arch_id, **(extra or {}), "kohya_runtime": json.loads(os.environ.get("FIZGIG_KOHYA_RUNTIME", "{}")), "kohya_complete": epoch >= int(os.environ.get("FIZGIG_KOHYA_TARGET_EPOCHS", "2147483647"))')
+    _patch_snapshot_directory(path, text, version)
+
+
+def _patch_qwen_processor(source):
+    path = source / "src/fizgig/qwen_image21/embedder.py"
+    text = path.read_text(encoding="utf-8")
+    marker = 'tokenizer_dir = tokenizer_dir or os.environ.get("FIZGIG_QWEN21_PROCESSOR_DIR")'
+    if marker in text:
+        return
+    anchor = "        self.tokenizer = (AutoTokenizer.from_pretrained(tokenizer_dir) if tokenizer_dir else\n"
+    if text.count(anchor) != 1:
+        raise RuntimeError("Fizgig Qwen processor 接口变化，已保留旧引擎。")
+    path.write_text(text.replace(anchor, "        " + marker + "\n" + anchor), encoding="utf-8")
+
+
+def _patch_snapshot_directory(path, text, version):
     state_anchor = 'state_dir = os.path.join(output_dir, f"{output_name}-{epoch:06d}-state")'
     if text.count(state_anchor) != 1 or text.count("prune_state_dirs(output_dir, output_name, keep_last_n_states)") != 1:
         raise RuntimeError("Fizgig 快照目录接口变化。")
@@ -479,7 +517,7 @@ def _patch_moss_source(source):
 def _env(core, record):
     env = (core._fizgig_rocm_env(record["source"], record["python"]) if record.get("backend") == "amd-rocm"
            else core.build_direct_env())
-    if record.get("version") in SUPPORTED_MOSS:
+    if record.get("version") in (*SUPPORTED_MOSS, IDEOGRAM_VERSION):
         env.update(PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
         if sys.platform == "win32":
             # Avoid mapping every BF16 Qwen shard at once on Windows. The
@@ -497,6 +535,10 @@ def _dependencies_match(record, env):
                 "comfy-kitchen": "0.2.31", "toml": "0.10.2", "voluptuous": "0.15.2", "omegaconf": "2.3.0",
                 "torchvision": "0.27.0+rocm7.15.0a20260728" if record["backend"] == "amd-rocm" else "0.25.0+cu128",
                 "bitsandbytes": "0.50.2.dev0" if record["backend"] == "amd-rocm" else "0.48.2"}
+    if record.get("version") == IDEOGRAM_VERSION:
+        torch, vision, cuda = IDEOGRAM_TORCH
+        packages.update(torch=f"{torch}+{cuda}", torchvision=f"{vision}+{cuda}")
+        packages.update(dict(dependency.split("==") for dependency in IDEOGRAM_NVIDIA_DEPS.split()))
     code = "import importlib.metadata as m,json; wanted=%r; print(json.dumps({p:m.version(p) for p in wanted}))" % list(packages)
     try:
         result = subprocess.run([record["python"], "-c", code], env=env, capture_output=True, text=True, timeout=60)
@@ -515,7 +557,10 @@ def _dependencies_match(record, env):
 
 def cli_ready(core, record):
     env = _env(core, record)
-    for entry, flags in (("train.py", ("--precision", "--family_option", "--resume", "--sample_every_n_epochs")),
+    train_flags = ("--precision", "--family_option", "--resume", "--sample_every_n_epochs")
+    if record.get("version") == IDEOGRAM_VERSION:
+        train_flags += ("--training_adapter",)
+    for entry, flags in (("train.py", train_flags),
                          ("cache.py", ("--stage", "--model", "--aux"))):
         result = subprocess.run([record["python"], str(Path(record["source"]) / "src/fizgig/families" / entry),
                                  "--help"], cwd=record["source"], env=env,
@@ -523,11 +568,19 @@ def cli_ready(core, record):
         output = result.stdout or ""
         if result.returncode or any(flag not in output for flag in flags):
             raise RuntimeError("Fizgig %s 入口不可用：%s" % (entry, (result.stderr or output)[-600:]))
+    if record.get("version") == IDEOGRAM_VERSION:
+        source = Path(record["source"])
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); "
+                "from fizgig.families.registry import get; get('ideogram46').load_driver()")
+        result = subprocess.run([record["python"], "-c", code, str(source / "src")], cwd=source,
+                                env=env, capture_output=True, text=True, timeout=180)
+        if result.returncode:
+            raise RuntimeError("Fizgig Ideogram 4.6 模型入口不可用：" + (result.stderr or result.stdout)[-600:])
 
 
 def ensure_selected_runtime(core, version, logf=print):
     """Prepare the selected runtime; an existing legacy choice never upgrades."""
-    if version in (VERSION, MOSS_VERSION, LATEST_VERSION):
+    if version in (VERSION, MOSS_VERSION, LATEST_VERSION, IDEOGRAM_VERSION):
         return install(core, logf, version=version)
     if version not in ("v6.5.0", *SUPPORTED_STANDARD):
         raise ValueError("未接入这个 Fizgig 版本：%s" % version)
@@ -543,7 +596,7 @@ def ensure_selected_runtime(core, version, logf=print):
 
 
 def install(core, logf=print, version=LATEST_VERSION):
-    if version not in (VERSION, MOSS_VERSION, LATEST_VERSION):
+    if version not in (VERSION, MOSS_VERSION, LATEST_VERSION, IDEOGRAM_VERSION):
         raise ValueError("没有此版本的安装通道：" + version)
     root = Path(core.get_kohya_dir())
     root.mkdir(parents=True, exist_ok=True)
@@ -553,12 +606,15 @@ def install(core, logf=print, version=LATEST_VERSION):
     try:
         registry = _registry(core)
         previous = runtime(core)
-        if previous.get("version") == version and source_version(previous["source"]) == version and Path(previous["python"]).is_file() and core._python312_64bit(previous["python"]) and _dependencies_match(previous, _env(core, previous)):
+        selected = runtime(core, version) if version == IDEOGRAM_VERSION else previous
+        if version == IDEOGRAM_VERSION and core.detect_gpu_vendor() != "nvidia":
+            raise RuntimeError("Ideogram 4.6 的 Windows 测试接入需要 NVIDIA CUDA。")
+        if (version != IDEOGRAM_VERSION or selected.get("backend") == "nvidia") and selected.get("version") == version and source_version(selected["source"]) == version and Path(selected["python"]).is_file() and core._python312_64bit(selected["python"]) and _dependencies_match(dict(selected, backend=selected.get("backend", "nvidia")), _env(core, selected)):
             core.check_stop()
-            core._fizgig_verify(previous["python"], previous["source"], logf, backend=previous.get("backend", "nvidia"))
+            core._fizgig_verify(selected["python"], selected["source"], logf, backend=selected.get("backend", "nvidia"))
             core.check_stop()
             logf("[Fizgig] 已安装 %s，环境检查通过；无需重复下载。" % version)
-            return previous["python"]
+            return selected["python"]
         vendor = core.detect_gpu_vendor()
         if vendor not in ("amd", "nvidia"):
             raise RuntimeError("Fizgig 当前接入支持 NVIDIA CUDA / AMD ROCm；未识别到支持的显卡，请检查驱动。")
@@ -569,7 +625,7 @@ def install(core, logf=print, version=LATEST_VERSION):
             _deploy(core, download(core, logf, version), source, version)
         record = {"version": version, "source": str(source), "backend": backend}
         candidate = dict(previous, backend=backend)
-        if Path(candidate["python"]).is_file() and core._python312_64bit(candidate["python"]) and _dependencies_match(candidate, _env(core, candidate)):
+        if version != IDEOGRAM_VERSION and Path(candidate["python"]).is_file() and core._python312_64bit(candidate["python"]) and _dependencies_match(candidate, _env(core, candidate)):
             record["python"] = candidate["python"]
             logf("[Fizgig] 复用匹配的 GPU 环境；不重新下载 torch / ROCm。")
         else:
@@ -603,10 +659,15 @@ def install(core, logf=print, version=LATEST_VERSION):
             if backend == "amd-rocm":
                 core._install_windows_amd_rocm_runtime(record["python"], str(source), logf, label="Fizgig")
             else:
+                versions = IDEOGRAM_TORCH if version == IDEOGRAM_VERSION else (core.FIZGIG_TORCH_VERSION, core.FIZGIG_TORCHVISION_VERSION, core.FIZGIG_TORCH_CU)
                 core._preinstall_torch(record["python"], str(root), logf,
-                    torch_ver=core.FIZGIG_TORCH_VERSION, tv_ver=core.FIZGIG_TORCHVISION_VERSION,
-                    cu=core.FIZGIG_TORCH_CU, label="Fizgig")
-            dependencies = core.FIZGIG_SHARED_DEPS + " omegaconf==2.3.0 " + (core.FIZGIG_ROCM_EXTRA_DEPS if backend == "amd-rocm" else core.FIZGIG_NVIDIA_EXTRA_DEPS)
+                    torch_ver=versions[0], tv_ver=versions[1], cu=versions[2], label="Fizgig")
+            shared = core.FIZGIG_SHARED_DEPS
+            extra = core.FIZGIG_ROCM_EXTRA_DEPS if backend == "amd-rocm" else core.FIZGIG_NVIDIA_EXTRA_DEPS
+            if version == IDEOGRAM_VERSION:
+                shared = " ".join(dep for dep in shared.split() if not dep.startswith("pillow=="))
+                extra = IDEOGRAM_NVIDIA_DEPS
+            dependencies = shared + " omegaconf==2.3.0 " + extra
             requirements = folder / "requirements-domestic.txt"
             requirements.write_text("\n".join(dependencies.split()) + "\n", encoding="utf-8")
             env = core._domestic_pip_env()
@@ -623,8 +684,9 @@ def install(core, logf=print, version=LATEST_VERSION):
         if previous.get("version") and Path(previous["python"]).is_file():
             installs.setdefault(previous["version"], previous)
         installs[version] = record
-        _write(root / "fizgig_installs.json", {"schema": 1, "active": version,
-               "previous": (previous.get("version") if previous.get("version") != version else registry.get("previous")), "installs": installs})
+        active = registry.get("active") if version == IDEOGRAM_VERSION else version
+        fallback = registry.get("previous") if version == IDEOGRAM_VERSION or previous.get("version") == version else previous.get("version")
+        _write(root / "fizgig_installs.json", {"schema": 1, "active": active, "previous": fallback, "installs": installs})
         core.clear_status_cache()
         logf("[Fizgig] %s 已就绪。模型与项目不移动；旧项目可继续使用原引擎版本。" % version)
         return record["python"]

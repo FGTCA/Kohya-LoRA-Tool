@@ -335,6 +335,7 @@ export interface DesktopApi {
   select_krea2_component(project_name: string, key: string, action?: "select" | "default" | "disable"): Promise<{ ok: boolean; cancelled?: boolean; path?: string; message?: string; error?: string }>
   select_moss_component(project_name: string, key: string, action?: "select" | "default"): Promise<{ ok: boolean; cancelled?: boolean; path?: string; message?: string; error?: string }>
   select_qwen21_fz_component(project_name: string, key: string, action?: "select" | "default" | "disable"): Promise<{ ok: boolean; cancelled?: boolean; path?: string; message?: string; error?: string }>
+  select_ideogram46_component(project_name: string, key: string, action?: "select" | "default"): Promise<{ ok: boolean; cancelled?: boolean; path?: string; message?: string; error?: string }>
   select_zimage_fz_component(project_name: string, key: string, action?: "select" | "default"): Promise<{ ok: boolean; cancelled?: boolean; path?: string; message?: string; error?: string }>
   select_h3_component(project_name: string, key: string, action?: "select" | "default" | "disable"): Promise<{ ok: boolean; cancelled?: boolean; path?: string; message?: string; error?: string }>
   get_model_downloads(mode: string, project_name?: string): Promise<ModelDownloadList>
@@ -474,6 +475,7 @@ export interface ModelDownloadItem {
   filename: string
   label: string
   url: string
+  official_url?: string
   path: string
   present: boolean
   required: boolean
@@ -572,6 +574,7 @@ declare global {
 
 const demoTemplates: ProjectTemplate[] = [
   { name: 'MOSS-Image LoRA（Fizgig）', mode: 'moss_fz', mode_label: 'MOSS-Image LoRA', base_type: 'sdxl', note: 'Base 训练，SFT 预览；Fizgig v8.5.0。' },
+  { name: 'Ideogram 4.6 Dev LoRA（Fizgig）', mode: 'ideogram46_fz', mode_label: 'Ideogram 4.6 Dev LoRA', base_type: 'sdxl', note: '普通图片 LoRA；使用独立的 Fizgig v9.9.6 环境。' },
   { name: '自定义', mode: 'character', mode_label: '人物 LoRA', base_type: 'sdxl', note: '从人物 + SDXL 起步，进入训练页后可切换训练模式、底模和参数。' },
   { name: 'SD1.5', mode: 'character', mode_label: '人物 LoRA', base_type: 'sd15', note: '使用 SD1.5 底模，默认人物训练；进入训练页后可切换人物、画风或概念模式。' },
   { name: 'SDXL', mode: 'character', mode_label: '人物 LoRA', base_type: 'sdxl', note: '使用 SDXL 底模，默认人物训练；进入训练页后可切换人物、画风或概念模式。' },

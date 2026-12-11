@@ -214,7 +214,7 @@ const catalog = computed<ModelCatalogData>(() => data.value?.model_catalog ?? { 
 const sidebarGroups = computed(() => [{label: '选择模型', modes: catalog.value.models.map(model => ({key: `model:${model.key}`, label: model.label}))}])
 function modelKeyForProject(project: ProjectCard): string {
   if (isKohyaProject(project)) return project.base_type
-  const modeMap: Record<string, string> = {anima_fz:'anima',sdxl_fz:'sdxl',krea2:'krea2',krea2_at:'krea2',krea2_fz:'krea2',flux2:'klein',flux2_fz:'klein',qwen_image:'qwen',qwen21_fz:'qwen',video:'h3',h3_fz:'h3',zimage:'zimage',zimage_fz:'zimage',moss_fz:'moss_image'}
+  const modeMap: Record<string, string> = {anima_fz:'anima',sdxl_fz:'sdxl',krea2:'krea2',krea2_at:'krea2',krea2_fz:'krea2',flux2:'klein',flux2_fz:'klein',qwen_image:'qwen',qwen21_fz:'qwen',video:'h3',h3_fz:'h3',zimage:'zimage',zimage_fz:'zimage',moss_fz:'moss_image',ideogram46_fz:'ideogram46'}
   return modeMap[project.mode] || project.mode
 }
 const selectedNavModel = computed(() => workspaceProject.value ? `model:${modelKeyForProject(workspaceProject.value)}` : selectedMode.value.startsWith('model:') ? selectedMode.value : `model:${firstEngineBaseTypeForSidebarMode(selectedMode.value) || modelKeyForProject({mode:selectedMode.value,base_type:'sdxl'} as ProjectCard)}`)
@@ -274,12 +274,14 @@ const demoPresets: Record<string, Record<string, string>> = {
   video: { rank: '32', alpha: '32', unet_lr: '2e-4', te_lr: '1e-4', repeats: '1', max_epochs: '20', resolution: '512', video_steps: '2000', video_frames: '73' },
   qwen_image: { rank: '16', alpha: '16', unet_lr: '1e-4', te_lr: '1e-4', repeats: '1', max_epochs: '20', resolution: '512', video_steps: '2000' },
   moss_fz: {rank: '16', alpha: '16', unet_lr: '1e-4', te_lr: '0', repeats: '1', max_epochs: '50', resolution: '512', sample_interval: '5'},
+  ideogram46_fz: {rank: '16', alpha: '16', unet_lr: '1e-4', te_lr: '0', repeats: '1', max_epochs: '16', resolution: '512'},
   zimage: { rank: '16', alpha: '16', unet_lr: '1e-4', te_lr: '1e-4', repeats: '1', max_epochs: '20', resolution: '512', video_steps: '2000' },
 }
 
 
 const demoQuantModes: Record<string, string[]> = {
   moss_fz: ['auto','bf16','int8','nf4'],
+  ideogram46_fz: ['auto','bf16','int8','nf4'],
   anima_fz: ['auto','bf16','int8','nf4'],
   sdxl_fz: ['auto','bf16','int8','nf4'],
   krea2: ['auto', 'fp8', 'int8', 'nf4'],
@@ -346,17 +348,17 @@ function demoModeWorkspace(mode: string): ModeWorkspaceData {
   const template = templates.value.find((item) => item.mode === mode)
   const preset = demoPresets[mode] ?? {}
   const stepBased = ['video', 'qwen_image', 'zimage'].includes(mode)
-  const usesEpochs = ['moss_fz', 'krea2_fz', 'flux2_fz', 'qwen21_fz', 'h3_fz', 'anima_fz', 'sdxl_fz'].includes(mode)
+  const usesEpochs = ['ideogram46_fz', 'moss_fz', 'krea2_fz', 'flux2_fz', 'qwen21_fz', 'h3_fz', 'anima_fz', 'sdxl_fz'].includes(mode)
   const supports: Record<string, boolean> = {
     base_model: ['anima_fz', 'sdxl_fz', 'style', 'character', 'concept'].includes(mode),
     rank: true, alpha: true, unet_lr: true, te_lr: false, repeats: !stepBased,
     max_epochs: !stepBased, resolution: true, save_every: true, sample_interval: true,
-    video_steps: stepBased, video_frames: ['video', 'h3_fz'].includes(mode), optimizer: !['moss_fz', 'krea2_fz', 'flux2_fz', 'qwen21_fz', 'h3_fz', 'anima_fz', 'sdxl_fz'].includes(mode),
+    video_steps: stepBased, video_frames: ['video', 'h3_fz'].includes(mode), optimizer: !usesEpochs,
     strong_bind: true, clean_concept: true, sample_preview: true, compile: ['krea2', 'flux2', 'krea2_fz'].includes(mode),
     global_pos: ['style', 'character', 'concept'].includes(mode), global_neg: ['style', 'character', 'concept'].includes(mode),
     crop_ratio: true, sample_prompt: true, noise_offset: false, min_snr_gamma: false,
-    quant_mode: ['moss_fz', 'krea2', 'flux2', 'krea2_fz', 'flux2_fz', 'qwen21_fz', 'h3_fz', 'anima_fz', 'sdxl_fz'].includes(mode),
-    blocks_to_swap: ['moss_fz', 'krea2', 'flux2', 'krea2_fz', 'flux2_fz'].includes(mode),
+    quant_mode: usesEpochs || ['krea2', 'flux2'].includes(mode),
+    blocks_to_swap: ['ideogram46_fz', 'moss_fz', 'krea2', 'flux2', 'krea2_fz', 'flux2_fz'].includes(mode),
     // ★ 2026-09-27 新增：批大小 / 梯度检查点（用户诉求「训练器能改 bs 和梯度检查点」）
     //   第一引擎（画风/人物/概念）与第二引擎的 Krea2 / FLUX.2 都真读它们；
     //   Fizgig（第四引擎）走 yaml 且固定开启，不显示
@@ -379,6 +381,7 @@ function demoModeWorkspace(mode: string): ModeWorkspaceData {
     video: [['env', '① 环境准备', '去准备', 'cmd_env', '安装 Git 和 Python（只需一次）。'], ['at', '② 安装第三引擎', '去安装', 'cmd_install_at', '安装第三引擎 AI Toolkit。'], ['h3_models', '③ 下载 H3 模型', '去下载', 'cmd_dl_h3_models', '检查 H3 主模型、文本编码器和视频 VAE。'], ['raw', '④ 选择视频文件夹', '去选文件夹', 'cmd_pick_raw', '选择包含 mp4 视频和同名 txt 字幕的数据集文件夹。']],
     qwen_image: [['env', '① 环境准备', '去准备', 'cmd_env', '安装 Git 和 Python（只需一次）。'], ['at', '② 安装第三引擎', '去安装', 'cmd_install_at', '安装第三引擎 AI Toolkit。'], ['at_model', '③ Qwen-Image 模型', '查看说明', 'cmd_at_model_help', '查看模型选择、显存和本地组件说明。'], ['raw', '④ 选择图片文件夹', '去选文件夹', 'cmd_pick_raw', '选择原始图片文件夹（15~30 张人物/风格图片）。']],
     moss_fz: [['env','① 环境准备','去准备','cmd_env','准备 Python / Git。'],['fizgig','② Fizgig v8.9.6','配置环境','cmd_install_fizgig','安装 MOSS-Image 训练引擎。'],['moss_models','③ 模型与组件','查看配置','cmd_dl_moss_models','可选择 Base 或 SFT 训练底模。'],['raw','④ 图集与标签','去选择','cmd_pick_raw','选择训练图片。']],
+    ideogram46_fz: [['env','① 环境准备','去准备','cmd_env','准备 Python / Git。'],['fizgig','② Fizgig v9.9.6','配置环境','cmd_install_ideogram46_fizgig','安装 Ideogram 4.6 训练引擎。'],['ideogram46_models','③ 模型与组件','配置模型','cmd_dl_ideogram46_models','选择已有文件，或从官方页面下载。'],['raw','④ 图集与标签','去选择','cmd_pick_raw','选择训练图片。']],
     zimage_fz: [['env', '① 环境准备', '去准备', 'cmd_env', '准备 Python / Git。'], ['fizgig', '② Fizgig 训练引擎', '去安装', 'cmd_install_fizgig', '安装 Fizgig v8.9.6。'], ['zimage_fz_models', '③ 模型与训练组件', '查看配置', 'cmd_dl_zimage_fz_models', '选择 Turbo 底模、Qwen3-4B、FLUX.1 VAE 和训练适配器。'], ['raw', '④ 图集与标签', '去选择', 'cmd_pick_raw', '选择训练图片文件夹。']],
     zimage: [['env', '① 环境准备', '去准备', 'cmd_env', '安装 Git 和 Python（只需一次）。'], ['at', '② 安装第三引擎', '去安装', 'cmd_install_at', '安装第三引擎 AI Toolkit。'], ['at_model', '③ Z-Image 模型', '查看说明', 'cmd_at_model_help', '查看模型选择、显存和本地组件说明。'], ['raw', '④ 选择图片文件夹', '去选文件夹', 'cmd_pick_raw', '选择原始图片文件夹（15~30 张人物/风格图片）。']],
   }
@@ -393,7 +396,11 @@ function demoModeWorkspace(mode: string): ModeWorkspaceData {
     asset_dir: '', supports, quant_modes: demoQuantModes[mode] ?? [], interval_units: { save_every: usesEpochs || ['krea2', 'flux2'].includes(mode) ? 'epochs' : 'steps', sample_interval: usesEpochs ? 'epochs' : 'steps' },
     interval_hints: mode === 'h3_fz' ? { sample_interval: '填 N = 每 N 轮采样；留空沿用 H3 预设（当前默认 5 轮），填 0 按图集大小估算。训练开始时可能额外采样。' } : undefined,
     defaults: preset, presets: { [mode]: { sdxl: preset } }, is_video: ['video', 'h3_fz'].includes(mode), is_step_based: stepBased,
-    has_training_submode: ['krea2', 'krea2_at', 'krea2_fz', 'qwen21_fz', 'flux2', 'flux2_fz'].includes(mode),
+    has_training_submode: ['ideogram46_fz', 'krea2', 'krea2_at', 'krea2_fz', 'qwen21_fz', 'flux2', 'flux2_fz'].includes(mode),
+    ...(mode === 'ideogram46_fz' ? {
+      fizgig_version: 'v9.9.6', fizgig_target_version: 'v9.9.6', fizgig_versions: [],
+      fizgig_standard_versions: ['v9.9.6'], engine_key: 'fizgig_ok',
+    } : {}),
     ...(mode === 'moss_fz' ? {
       fizgig_version: 'v8.9.6', fizgig_target_version: 'v8.9.6', fizgig_versions: [],
       fizgig_standard_versions: ['v7.0.1', 'v7.3.1', 'v8.5.0', 'v8.9.6'], engine_key: 'fizgig_ok', has_training_submode: true,
@@ -431,7 +438,7 @@ function showToast(message: string) {
 function normalizeImportedConfig(raw: unknown): ProjectConfig {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('配置文件内容不是有效的 JSON 对象。')
   const source = raw as Record<string, unknown>
-  const modes = new Set(['style', 'character', 'concept', 'krea2', 'krea2_at', 'krea2_fz', 'qwen21_fz', 'h3_fz', 'anima_fz', 'sdxl_fz', 'flux2', 'flux2_fz', 'video', 'qwen_image', 'zimage', 'zimage_fz', 'moss_fz'])
+  const modes = new Set(['style', 'character', 'concept', 'krea2', 'krea2_at', 'krea2_fz', 'qwen21_fz', 'h3_fz', 'anima_fz', 'sdxl_fz', 'flux2', 'flux2_fz', 'video', 'qwen_image', 'zimage', 'zimage_fz', 'moss_fz', 'ideogram46_fz'])
   const baseTypes = new Set(['sd15', 'sdxl', 'flux', 'anima'])
   const mode = typeof source.mode === 'string' && modes.has(source.mode) ? source.mode : 'character'
   const requestedBaseType = typeof source.base_type === 'string' ? source.base_type : ''
@@ -594,14 +601,14 @@ async function saveDialog() {
           training_kind: imported?.training_kind ?? (createGoal.value === 'multi_character' ? 'multi_character' : createGoal.value === 'slider' ? 'slider' : 'standard'),
           mode_label: createGoal.value === 'multi_character' || imported?.training_kind === 'multi_character' ? '多角色 LoRA' : createGoal.value === 'slider' ? '概念滑块 LoRA' : firstEngineLabel ?? matchingTemplate?.mode_label ?? mode,
           base_type: baseType,
-          base_type_label: qwenTemplate ? (mode === 'zimage' ? 'Z-Image' : 'Qwen-Image') : baseTypeLabel ?? baseType,
+          base_type_label: mode === 'ideogram46_fz' ? 'Ideogram 4.6 Dev' : qwenTemplate ? (mode === 'zimage' ? 'Z-Image' : 'Qwen-Image') : baseTypeLabel ?? baseType,
           raw_dir: '',
           base_model: String(imported?.base_model ?? ''),
         }
         previewConfigs.value = { ...previewConfigs.value, [name]: imported ?? {
           mode, base_type: baseType, at_sub_mode: createGoal.value === 'multi_character' ? 'character' : createGoal.value, model_choice: createChoice.value,
           training_kind: createGoal.value === 'multi_character' ? 'multi_character' : createGoal.value === 'slider' ? 'slider' : 'standard',
-          params: mode.endsWith('_fz') ? { fizgig_version: 'v8.9.6' } : {},
+          params: mode.endsWith('_fz') ? { fizgig_version: mode === 'ideogram46_fz' ? 'v9.9.6' : 'v8.9.6' } : {},
         } }
         data.value!.projects = [project, ...projects.value]
         appendLog(imported
@@ -1019,19 +1026,21 @@ async function onGuideAction(step: GuideStep) {
     await runKrea2ComponentAction(action, patch || undefined)
     return
   }
-  if (action === 'cmd_env' || action === 'cmd_install' || action === 'cmd_install_musubi' || action === 'cmd_install_at' || action === 'cmd_install_fizgig') {
+  if (action === 'cmd_env' || action === 'cmd_install' || action === 'cmd_install_musubi' || action === 'cmd_install_at' || action === 'cmd_install_fizgig' || action === 'cmd_install_ideogram46_fizgig') {
     if (action === 'cmd_install_fizgig' && workspaceProject.value) {
       const patch = await activeWorkspaceRef.value?.guideAction?.(action)
       if (patch && !(await saveKohyaConfig(patch))) return
     }
     setupFizgigProject.value = action === 'cmd_install_fizgig' ? workspaceProject.value?.name || '' : ''
-    setupFizgigVersion.value = setupFizgigProject.value ? modeWorkspace.value?.fizgig_version || 'v8.9.6' : 'v8.9.6'
+    setupFizgigVersion.value = action === 'cmd_install_ideogram46_fizgig'
+      ? modeWorkspace.value?.fizgig_target_version || 'v9.9.6'
+      : setupFizgigProject.value ? modeWorkspace.value?.fizgig_version || 'v8.9.6' : 'v8.9.6'
     setupAction.value = action
     agentTaskTitle.value = ''
     setupDialogOpen.value = true
     return
   }
-  if (action === 'cmd_dl_krea2_models' || action === 'cmd_dl_flux2_models' || action === 'cmd_dl_h3_models' || action === 'cmd_dl_qwen21_fz_models' || action === 'cmd_dl_h3_fz_models' || action === 'cmd_dl_anima_fz_models' || action === 'cmd_dl_sdxl_fz_models' || action === 'cmd_dl_zimage_fz_models' || action === 'cmd_dl_moss_models') {
+  if (action === 'cmd_dl_krea2_models' || action === 'cmd_dl_flux2_models' || action === 'cmd_dl_h3_models' || action === 'cmd_dl_qwen21_fz_models' || action === 'cmd_dl_h3_fz_models' || action === 'cmd_dl_anima_fz_models' || action === 'cmd_dl_sdxl_fz_models' || action === 'cmd_dl_zimage_fz_models' || action === 'cmd_dl_moss_models' || action === 'cmd_dl_ideogram46_models') {
     modelDialogOpen.value = true
     return
   }
@@ -1356,7 +1365,7 @@ async function runWorkspaceAction(action: string, patch?: ProjectConfig) {
     setupDialogOpen.value = true
     return
   }
-  if (action === 'cmd_dl_anima_fz_models' || action === 'cmd_dl_sdxl_fz_models' || action === 'cmd_dl_zimage_fz_models' || action === 'cmd_dl_moss_models') {
+  if (action === 'cmd_dl_anima_fz_models' || action === 'cmd_dl_sdxl_fz_models' || action === 'cmd_dl_zimage_fz_models' || action === 'cmd_dl_moss_models' || action === 'cmd_dl_ideogram46_models') {
     if (patch && Object.keys(patch).length && (await saveKohyaConfig(patch)) === false) return
     modelDialogOpen.value=true; return
   }
