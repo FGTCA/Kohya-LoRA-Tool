@@ -1,3 +1,9 @@
+## v0.19.31 · Krea 2 量化底模 Demo
+
+- Krea 2 的 Fizgig v8.9.6 项目可以用现有的社区 RAW 底模训练 LoRA。支持兼容的 INT8 ConvRot、INT4 ConvRot、NVFP4 和 FP8 scaled 单文件权重。
+- 在「配置模型 / 组件 → RAW 底模」选择出图时用的模型。第一次训练会生成可复用的 BF16 缓存，需要约 26 GB 可用磁盘空间。训练精度仍在项目里选。
+- 提交反馈时，请附底模链接或完整文件名、显卡型号和训练日志。
+
 ## v0.19.30 · Ideogram 4.6 Dev LoRA（2026-12-12）
 
 - 新增 Ideogram 4.6 Dev 图片 LoRA 训练，支持从新版训练页启动或加入训练队列。

@@ -30,6 +30,7 @@ from kohya_core.zimage_fizgig import settings as zimage_fz_settings, rows as zim
 from kohya_core.moss_models import settings as moss_settings, rows as moss_rows, validate as validate_moss_component, files as moss_files, models_dir as moss_models_dir, missing as moss_missing, quantized_encoder_supported as moss_quantized, training_key as moss_training_key, preview_training as moss_preview_training
 from kohya_core.h3_models import settings as h3_settings, rows as h3_rows, validate as validate_h3_component, validate_selected as validate_h3_selected, training_precision as h3_training_precision, required_keys as h3_required_keys, validate_download as validate_h3_download
 from kohya_core.krea2_models import encoder_state as krea2_encoder_state, CHOICES as KREA2_ENCODER_CHOICES, settings as krea2_settings, rows as krea2_rows, files as krea2_files, missing as krea2_missing, encoder_key as krea2_encoder_key, change as change_krea2_selection, validate as validate_krea2_component, validate_selected as validate_krea2_selected
+from kohya_core.krea2_models import quantized_base_supported as krea2_quantized_base
 from kohya_core.zimage_models import settings as zimage_settings, discover as zimage_components, validate_selection as validate_zimage_selection, missing as zimage_missing
 from kohya_core import ideogram46_models, loss_masks
 from kohya_core.project_config import WORKSPACE_PARAM_KEYS, BOOL_PARAM_KEYS, training_params, caption_summary, dataset_images, read_caption, normalize_batch_size, normalize_gradient_checkpointing, image_preprocess_options, run_training
@@ -689,7 +690,8 @@ class ModernUIBridge(LoRAWorkbenchBridge):
         config = self.core.load_project(str(project_name or "")) if project_name else {}
         selection = qwen21_settings(config) if mode == "qwen21_fz" else moss_settings(config) if mode == "moss_fz" else zimage_fz_settings(config) if mode == "zimage_fz" else h3_settings(config) if mode == "h3_fz" else krea2_settings(config) if mode == "krea2_fz" else None
         if mode == "krea2_fz":
-            state = krea2_rows(self.core, selection, allow_fp8=links_name == "KREA2_FZ_MODEL_LINKS")
+            state = krea2_rows(self.core, selection, allow_fp8=links_name == "KREA2_FZ_MODEL_LINKS",
+                              allow_quant=krea2_quantized_base(config))
         else:
             state = qwen21_rows(self.core, selection) if mode == "qwen21_fz" else moss_rows(self.core, selection, allow_quant=moss_quantized(config)) if mode == "moss_fz" else zimage_fz_rows(self.core, selection) if mode == "zimage_fz" else h3_rows(self.core, selection) if mode == "h3_fz" else {}
         existing = ({key: row["path"] if row["present"] else None for key, row in state.items()}
@@ -748,7 +750,11 @@ class ModernUIBridge(LoRAWorkbenchBridge):
         elif mode == "krea2_at":
             note = "AI Toolkit 的文本编码器会在首次训练时按需准备；RAW 底模和 VAE 可在此提前下载。"
         elif mode == "krea2_fz" and links_name == "KREA2_FZ_MODEL_LINKS":
-            note = "所有组件均可选择已有本地文件，无需复制或改名。先选择编码器类型，再指定对应文件。自动推荐优先使用已就绪的 FP8 scaled；明确选 BF16 / FP8 后不会被下载覆盖。RAW 底模不支持推理用预量化文件。"
+            note = "可选择本地文件。文本编码器自动优先使用已就绪的 FP8 scaled，手动指定后固定使用。"
+            if krea2_quantized_base(config):
+                note += "RAW 底模可选浮点、INT8 / INT4 ConvRot、NVFP4 或 FP8 scaled。预量化文件首次训练生成约 26 GB 的 BF16 缓存，训练精度仍可选 INT8 或 NF4。"
+            else:
+                note += "预量化 RAW 底模需要切换至 Fizgig v8.9.6。"
         elif mode == "krea2_fz":
             note = "可选择已有本地文件，无需复制或改名。旧版 Fizgig 需要浮点 BF16 文本编码器，不支持 FP8 scaled；Turbo 可选。"
         elif mode == "video":
@@ -1000,6 +1006,7 @@ class ModernUIBridge(LoRAWorkbenchBridge):
             return {"ok": False, "error": "请在 Krea 2 Fizgig 项目内选择组件。"}
         spec = self._model_download_spec("krea2_fz", project_name)
         links = getattr(self.core, spec[2], {})
+        allow_quant = krea2_quantized_base(config)
         if key not in links or action not in ("select", "default", "disable"):
             return {"ok": False, "error": "组件或操作无效。"}
         with self._task_lock:
@@ -1009,13 +1016,17 @@ class ModernUIBridge(LoRAWorkbenchBridge):
             return {"ok": False, "error": "训练必需组件不能停用；文本编码器请通过类型选项切换。"}
         path = ""
         if action == "select":
-            state = krea2_rows(self.core, krea2_settings(config), allow_fp8=spec[2] == "KREA2_FZ_MODEL_LINKS")[key]
+            state = krea2_rows(self.core, krea2_settings(config), allow_fp8=spec[2] == "KREA2_FZ_MODEL_LINKS",
+                              allow_quant=allow_quant)[key]
             chosen = self.choose_path("model", state["path"], "krea2_component_" + key)
             if not chosen.get("ok") or chosen.get("cancelled"):
                 return chosen
             path = os.path.abspath(os.path.expanduser(str(chosen.get("path") or "").strip().strip('"')))
             try:
-                validate_krea2_component(path, key)
+                if key == "raw" and allow_quant:
+                    validate_krea2_component(path, key, allow_quant=True)
+                else:
+                    validate_krea2_component(path, key)
             except (ValueError, OSError) as exc:
                 return {"ok": False, "error": str(exc)}
         guard = self._agent_guard()
@@ -1030,6 +1041,8 @@ class ModernUIBridge(LoRAWorkbenchBridge):
             if (not config or config.get("mode") != "krea2_fz" or not current_spec
                     or key not in getattr(self.core, current_spec[2], {})):
                 return {"ok": False, "error": "项目或引擎版本已变化，请重新打开模型设置。"}
+            if action == "select" and key == "raw" and allow_quant != krea2_quantized_base(config):
+                return {"ok": False, "error": "引擎版本已变化，请重新选择底模。"}
             config["krea2_models"] = change_krea2_selection(krea2_settings(config), key, action, path)
             if not self.core.save_project(project_name, config):
                 return {"ok": False, "error": "组件设置保存失败，请重试。"}
@@ -1083,7 +1096,8 @@ class ModernUIBridge(LoRAWorkbenchBridge):
         config = self.core.load_project(str(project_name or "")) if project_name else {}
         selected_before = qwen21_settings(config) if mode == "qwen21_fz" else moss_settings(config) if mode == "moss_fz" else zimage_fz_settings(config) if mode == "zimage_fz" else h3_settings(config) if mode == "h3_fz" else krea2_settings(config) if mode == "krea2_fz" else {}
         if mode == "krea2_fz":
-            existing = krea2_files(self.core, selected_before, allow_fp8=links_name == "KREA2_FZ_MODEL_LINKS")
+            existing = krea2_files(self.core, selected_before, allow_fp8=links_name == "KREA2_FZ_MODEL_LINKS",
+                                   allow_quant=krea2_quantized_base(config))
         else:
             existing = qwen21_files(self.core, selected_before) if mode == "qwen21_fz" else moss_files(self.core, selected_before, allow_quant=moss_quantized(config)) if mode == "moss_fz" else zimage_fz_files(self.core, selected_before) if mode == "zimage_fz" else self.core.h3_fz_model_files(selected_before) if mode == "h3_fz" else getattr(self.core, files_name)()
         if existing.get(key) and os.path.isfile(existing[key]):
@@ -2258,7 +2272,8 @@ class ModernUIBridge(LoRAWorkbenchBridge):
                 return {"ok": False, "error": "；".join(preview_missing)}
         if mode == "krea2_fz" and params.get("krea2_models"):
             try:
-                validate_krea2_selected(self.core, params.get("krea2_models"), allow_fp8=params.get("fizgig_version") in FIZGIG_STANDARD)
+                validate_krea2_selected(self.core, params.get("krea2_models"), allow_fp8=params.get("fizgig_version") in FIZGIG_STANDARD,
+                                        allow_quant=krea2_quantized_base(params))
             except (ValueError, OSError) as exc:
                 return {"ok": False, "error": str(exc)}
         if mode == "h3_fz":
@@ -2393,7 +2408,8 @@ class ModernUIBridge(LoRAWorkbenchBridge):
         model_path = str(params.get("base_model") or details.get("asset_dir") or "由引擎管理")
         if mode == "krea2_fz" and params.get("krea2_models"):
             model_path = str(krea2_files(self.core, params.get("krea2_models"),
-                                         allow_fp8=params.get("fizgig_version") in FIZGIG_STANDARD).get("raw") or model_path)
+                                         allow_fp8=params.get("fizgig_version") in FIZGIG_STANDARD,
+                                         allow_quant=krea2_quantized_base(params)).get("raw") or model_path)
         if mode == "moss_fz":
             model_path = str(moss_files(self.core, params.get("moss_models"), allow_quant=moss_quantized(params)).get(moss_training_key(params)) or model_path)
         if mode == "qwen21_fz":

@@ -14,7 +14,7 @@ from gui.modern_host import ModernUIBridge
 from kohya_core import krea2_models as local
 from kohya_core.fizgig_adapter import models, missing
 from kohya_core.project_config import training_params
-from kohya_core.fizgig_engine import VERSION
+from kohya_core.fizgig_engine import LATEST_VERSION, VERSION
 
 
 class Core:
@@ -48,8 +48,8 @@ class Core:
         return {key: str(p) if p.is_file() else None for key, entry in self.KREA2_MODEL_LINKS.items()
                 for p in [self.root / "models" / entry[0]]}
 
-    def krea2_fz_model_files(self, selection=None):
-        return local.files(self, selection)
+    def krea2_fz_model_files(self, selection=None, *, allow_quant=False):
+        return local.files(self, selection, allow_quant=allow_quant)
 
     def data_sub(self, *parts):
         return str(self.root.joinpath(*parts))
@@ -74,13 +74,39 @@ class LocalModelTests(unittest.TestCase):
         return str(p)
 
     @staticmethod
-    def fixture_validate(path, key):
+    def fixture_validate(path, key, *, allow_quant=False):
         if not Path(path).is_file():
             raise ValueError("文件不存在")
         return "fixture header check"
 
     def mocked_checks(self):
         return patch.object(local, "validate", side_effect=self.fixture_validate)
+
+    def test_quantized_raw_choice_uses_decoder_only_on_supported_engine(self):
+        path = self.file("custom-int4.safetensors")
+        header = {"first.weight": {"shape": [6144, 64], "dtype": "BF16"},
+                  "last.linear.weight": {"shape": [64, 6144], "dtype": "BF16"}}
+        formats = {}
+        for i in range(28):
+            layer = f"blocks.{i}.attn.wq"
+            header[layer + ".weight"] = {"shape": [6144, 3072], "dtype": "I8"}
+            header[layer + ".weight_scale"] = {"shape": [6144, 1], "dtype": "F32"}
+            formats[layer] = {"format": "convrot_w4a4", "convrot_groupsize": 256}
+        with patch.object(local, "_header", return_value=(header, formats)), \
+                patch.object(self.bridge, "choose_path", return_value={"ok": True, "path": path}):
+            rejected = self.bridge.select_krea2_component("demo", "raw")
+            self.assertFalse(rejected["ok"])
+            self.core.project["params"]["fizgig_version"] = LATEST_VERSION
+            accepted = self.bridge.select_krea2_component("demo", "raw")
+            self.assertTrue(accepted["ok"], accepted)
+            model_list = self.bridge.get_model_downloads("krea2_fz", "demo")
+            raw = next(item for item in model_list["items"] if item["key"] == "raw")
+            self.assertTrue(raw["present"])
+            self.assertIn("INT4 ConvRot", raw["detail"])
+            self.assertEqual(raw["path"], path)
+            with self.assertRaisesRegex(ValueError, "缩放或分组"):
+                broken = dict(formats, **{"blocks.0.attn.wq": {"format": "convrot_w4a4", "convrot_groupsize": 3}})
+                local._validate_header(header, broken, "raw", allow_quant=True)
 
     def test_all_five_v7_rows_expose_local_picker(self):
         result = self.bridge.get_model_downloads("krea2_fz", "demo")
@@ -391,6 +417,22 @@ class LocalModelTests(unittest.TestCase):
         for flag, key in (("--dit", "raw"), ("--vae", "vae"), ("--text_encoder", "te_fp8"), ("--preview_checkpoint", "turbo")):
             self.assertEqual(calls[2][calls[2].index(flag) + 1], selected[key])
         self.assertTrue(any(selected["raw"] in line for line in logs))
+
+        from kohya_core import fizgig_engine, krea2_quantized
+        compile(krea2_quantized._DECODE_WORKER, "krea2_decode.py", "exec")
+        cached = self.file("decoded.safetensors")
+        record["version"] = LATEST_VERSION
+        calls.clear()
+        with self.mocked_checks(), patch.object(adapter, "source_version", return_value=LATEST_VERSION), \
+                patch.object(fizgig_engine, "ensure_preview_offloading"), \
+                patch.object(adapter, "_env", return_value={}), patch.object(adapter, "_helper_configs", return_value=None), \
+                patch.object(krea2_quantized, "prepare", return_value=cached) as decode:
+            adapter.train_lora(core, record, logs.append, "krea2_fz", params, 8, None, None)
+        self.assertEqual(decode.call_args.args[2], selected["raw"])
+        self.assertEqual(calls[2][calls[2].index("--dit") + 1], cached)
+        self.assertEqual(calls[2][calls[2].index("--preview_checkpoint") + 1], selected["turbo"])
+        import json
+        self.assertEqual(json.loads(decode.call_args.args[3]["FIZGIG_KOHYA_RUNTIME"])["model"], selected["raw"])
 
     def test_downloading_alternate_fp8_does_not_override_bf16_choice(self):
         bf16 = self.file("explicit bf16.safetensors")

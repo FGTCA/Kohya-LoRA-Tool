@@ -35,9 +35,10 @@ def models(core, family, params=None):
         from .zimage_fizgig import files, settings
         return files(core, settings(params))
     if family == "krea2":
-        from .krea2_models import settings, encoder_key
+        from .krea2_models import settings, encoder_key, quantized_base_supported
         selection = settings(params)
-        f = core.krea2_fz_model_files(selection)
+        f = (core.krea2_fz_model_files(selection, allow_quant=True) if quantized_base_supported(params)
+             else core.krea2_fz_model_files(selection))
         f["te"] = f.get(encoder_key(f, selection))
         f.pop("te_fp8", None)
         return dict(f, dit=f.get("raw"), preview_checkpoint=f.get("turbo"))
@@ -79,6 +80,10 @@ def missing(core, family, params=None):
     if family == "ideogram46":
         from .ideogram46_models import missing as missing_ideogram, settings
         return missing_ideogram(core, settings(params))
+    if family == "krea2":
+        from .krea2_models import missing as missing_krea2, settings, quantized_base_supported
+        if quantized_base_supported(params):
+            return missing_krea2(core, settings(params), allow_quant=True)
     files = models(core, family, params)
     if family == "moss_image":
         from .moss_models import missing as missing_moss, settings, quantized_encoder_supported, training_key
@@ -155,8 +160,12 @@ def _validate(core, family, files, version=None, moss_train_sft=False):
                 validate(files[key], "sft_dit" if key == "dit" and moss_train_sft else key, allow_quant=version == LATEST_VERSION)
             else:
                 validate(files[key], key)
-    if family == "krea2" and core._safetensors_is_prequantized(files["dit"]):
-        raise RuntimeError("Krea2 需要 bf16 RAW 底模；推理用预量化文件不能直接用于训练。")
+    if family == "krea2":
+        from .krea2_models import validate
+        if version == LATEST_VERSION:
+            validate(files["dit"], "raw", allow_quant=True)
+        else:
+            validate(files["dit"], "raw")
 
 
 def validate_base(core, family, checkpoint):
@@ -284,14 +293,14 @@ def train_lora(core, record, logf, mode, params, vram_gb, resume_from, progress)
         raise RuntimeError("Z-Image Turbo 需要 Fizgig %s，请选择兼容版本。" % " / ".join(SUPPORTED_ZIMAGE))
     if family == "krea2":
         from .krea2_models import settings, validate_selected
-        validate_selected(core, settings(params))
+        validate_selected(core, settings(params), allow_quant=version == LATEST_VERSION)
     if family == "minimax":
         from .h3_models import validate_selected
         validate_selected(core, params.get("h3_models"))
     moss_train_sft = family == "moss_image" and bool(params.get("moss_train_sft"))
     if moss_train_sft and version != LATEST_VERSION:
         raise RuntimeError("MOSS SFT LoRA 训练需要 Fizgig v8.9.6，请切换引擎版本。")
-    files = models(core, family, params)
+    files = models(core, family, dict(params, fizgig_version=version))
     _validate(core, family, files, version=version, moss_train_sft=moss_train_sft)
     if family == "moss_image":
         from .moss_models import preview_training
@@ -450,6 +459,10 @@ def train_lora(core, record, logf, mode, params, vram_gb, resume_from, progress)
     planned_preview = preview_prompts(dict(params, mode=mode), subsets) if enabled else None
     fingerprint, identity = _cache_identity(core, family, files, subsets, resolution, commit,
                                             training_type=h3_training_type if family == "minimax" else None)
+    training_dit = files["dit"]
+    if family == "krea2" and version == LATEST_VERSION:
+        from .krea2_quantized import prepare
+        training_dit = prepare(core, record, training_dit, env, logf)
     cache = Path(core.data_sub("dataset", proj, "fizgig_v7_cache", family, fingerprint))
     cache.mkdir(parents=True, exist_ok=True)
     _write(cache / "identity.json", identity)
@@ -467,7 +480,7 @@ def train_lora(core, record, logf, mode, params, vram_gb, resume_from, progress)
             if dataset["videos"] and h3_training_type != "style": cmd += ["--aux", "clip_still=1"]
         if core.run_stream(cmd, cwd=source, env=env, logf=logf): raise RuntimeError("%s %s 缓存失败，请查看日志。" % (family, stage))
     cmd = [python, str(Path(source) / "src/fizgig/families/train.py"), "--family", family,
-           "--network_type", "lora", "--dit", files["dit"], "--dataset_config", str(config),
+           "--network_type", "lora", "--dit", training_dit, "--dataset_config", str(config),
            "--output_dir", str(output), "--output_name", output_name,
            "--precision", precision, "--blocks_to_swap", str(swap),
            "--network_dim", str(rank), "--network_alpha", str(alpha), "--learning_rate", str(lr),

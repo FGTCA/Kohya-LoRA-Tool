@@ -14,6 +14,15 @@ TITLES = dict(raw="Krea 2 RAW 底模", turbo="Krea 2 Turbo", vae="Qwen-Image VAE
               te="Qwen3-VL-4B BF16 文本编码器", te_fp8="Qwen3-VL-4B FP8 scaled 文本编码器")
 _FLOATS = {"BF16", "F16", "F32", "F64"}
 _FP8 = {"F8_E4M3", "F8_E4M3FN", "F8_E5M2"}
+QUANT_LABELS = {"int8_tensorwise": "INT8 ConvRot / 逐行 INT8", "nvfp4": "NVFP4（4-bit）",
+                "convrot_w4a4": "INT4 ConvRot",
+                "float8_e4m3fn": "FP8 scaled", "float8_e5m2": "FP8 scaled"}
+
+
+def quantized_base_supported(config=None):
+    from .fizgig_engine import LATEST_VERSION
+    config = config or {}
+    return (config.get("fizgig_version") or (config.get("params") or {}).get("fizgig_version")) == LATEST_VERSION
 
 
 def settings(config=None):
@@ -67,16 +76,22 @@ def encoder_state(state, selection=None, allow_fp8=True):
                 ready=row["present"], supports_fp8=allow_fp8, reason=reason)
 
 
-def _validate_header(header, formats, key):
+def _validate_header(header, formats, key, allow_quant=False):
     tensors = {name: value for name, value in header.items() if name != "__metadata__"}
     def shape(name, wanted):
         return tensors.get(name, {}).get("shape") == wanted
     if key in ("raw", "turbo"):
-        if formats or any(item.get("dtype") not in _FLOATS for item in tensors.values()):
-            raise ValueError("Krea 2 需要完整浮点 RAW / Turbo 文件，不能使用推理用 FP8、INT8 或 GGUF 预量化底模。")
+        quantized = bool(formats) or any(item.get("dtype") not in _FLOATS for item in tensors.values())
+        if quantized:
+            if key != "raw" or not allow_quant:
+                raise ValueError("这个组件或引擎版本需要浮点模型。预量化 RAW 底模请使用 Krea 2 Fizgig v8.9.6。")
+            from .krea2_quantized import decoded_layout
+            tensors, _, labels = decoded_layout(header, formats)
         if (not shape("first.weight", [6144, 64]) or not shape("last.linear.weight", [64, 6144])
                 or any(not shape(f"blocks.{i}.attn.wq.weight", [6144, 6144]) for i in range(28))):
             raise ValueError("所选文件不是标准 Krea 2 底模；请选择 RAW / Turbo，而不是 LoRA 或其他模型。")
+        if quantized:
+            return "Krea 2 RAW · " + " + ".join(labels) + " · 首次训练生成 BF16 缓存"
         return "Krea 2 " + ("RAW" if key == "raw" else "Turbo") + " · 浮点文件头检查通过"
     if key == "vae":
         if (not shape("encoder.conv1.weight", [96, 3, 3, 3, 3])
@@ -108,24 +123,24 @@ def _validate_header(header, formats, key):
 
 
 @lru_cache(maxsize=32)
-def _validate_cached(path, key, size, modified, changed):
+def _validate_cached(path, key, size, modified, changed, allow_quant):
     header, formats = _header(path, size, modified, changed)
-    return _validate_header(header, formats, key)
+    return _validate_header(header, formats, key, allow_quant)
 
 
-def validate(path, key):
+def validate(path, key, *, allow_quant=False):
     if key not in KEYS:
         raise ValueError("未知的 Krea 2 组件类型。")
     path = os.path.abspath(os.path.expanduser(str(path or "").strip().strip('"')))
     if not Path(path).is_file():
         raise ValueError("文件不存在，请重新选择：" + path)
     if Path(path).suffix.lower() != ".safetensors":
-        raise ValueError("请选择单个 .safetensors 模型文件。")
+        raise ValueError("请选择单个 .safetensors 模型文件。GGUF 底模暂未接入训练。")
     stat = Path(path).stat()
-    return _validate_cached(path, key, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+    return _validate_cached(path, key, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns, allow_quant)
 
 
-def rows(core, selection=None, allow_fp8=True):
+def rows(core, selection=None, allow_fp8=True, *, allow_quant=False):
     selection = selection or {}
     links = core.KREA2_FZ_MODEL_LINKS if allow_fp8 else core.KREA2_MODEL_LINKS
     defaults = core.krea2_model_files()
@@ -138,7 +153,7 @@ def rows(core, selection=None, allow_fp8=True):
         error, detail, present = "", "不使用" if disabled else "未准备", False
         if not disabled:
             try:
-                detail = validate(path, key)
+                detail = validate(path, key, allow_quant=True) if allow_quant and key == "raw" else validate(path, key)
                 present = True
             except (ValueError, OSError) as exc:
                 if manual or Path(path).exists():
@@ -151,19 +166,19 @@ def rows(core, selection=None, allow_fp8=True):
     return result
 
 
-def files(core, selection=None, allow_fp8=True):
-    return {key: row["path"] if row["present"] else None for key, row in rows(core, selection, allow_fp8).items()}
+def files(core, selection=None, allow_fp8=True, *, allow_quant=False):
+    return {key: row["path"] if row["present"] else None for key, row in rows(core, selection, allow_fp8, allow_quant=allow_quant).items()}
 
 
-def missing(core, selection=None, allow_fp8=True):
-    state = rows(core, selection, allow_fp8)
+def missing(core, selection=None, allow_fp8=True, *, allow_quant=False):
+    state = rows(core, selection, allow_fp8, allow_quant=allow_quant)
     resolved = {key: row["path"] if row["present"] else None for key, row in state.items()}
     required = ("raw", "vae", encoder_key(resolved, selection, allow_fp8))
     return [state[key]["error"] or "缺少 " + TITLES[key] for key in required if not state[key]["present"]]
 
 
-def validate_selected(core, selection=None, allow_fp8=True):
-    state = rows(core, selection, allow_fp8)
+def validate_selected(core, selection=None, allow_fp8=True, *, allow_quant=False):
+    state = rows(core, selection, allow_fp8, allow_quant=allow_quant)
     encoder = encoder_key({key: row["path"] if row["present"] else None for key, row in state.items()}, selection, allow_fp8)
     for key, row in state.items():
         if key in ENCODERS and key != encoder:

@@ -162,7 +162,7 @@ except Exception:  # pragma: no cover
 
 APP_NAME = "Kohya-SS LoRA 一键工具（画风 / 人物）"
 # 应用版本号：安装包/窗口标题/关于 共用；发布新包时同步更新这里和 installer.iss
-APP_VERSION = "0.19.30"
+APP_VERSION = "0.19.31"
 
 # ---------- 配色主题（Material 浅色） ----------
 INDIGO = "#5B5FE6"
@@ -2104,10 +2104,10 @@ def krea2_model_files():
     return out
 
 
-def krea2_fz_model_files(model_settings=None):
+def krea2_fz_model_files(model_settings=None, *, allow_quant=False):
     """Resolve project paths without copying weights; expose both v7 encoders."""
     from kohya_core.krea2_models import files
-    return files(sys.modules[__name__], model_settings)
+    return files(sys.modules[__name__], model_settings, allow_quant=allow_quant)
 
 
 def krea2_missing_models():
