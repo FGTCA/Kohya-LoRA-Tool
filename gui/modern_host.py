@@ -31,7 +31,7 @@ from kohya_core.moss_models import settings as moss_settings, rows as moss_rows,
 from kohya_core.h3_models import settings as h3_settings, rows as h3_rows, validate as validate_h3_component, validate_selected as validate_h3_selected, training_precision as h3_training_precision, required_keys as h3_required_keys, validate_download as validate_h3_download
 from kohya_core.krea2_models import encoder_state as krea2_encoder_state, CHOICES as KREA2_ENCODER_CHOICES, settings as krea2_settings, rows as krea2_rows, files as krea2_files, missing as krea2_missing, encoder_key as krea2_encoder_key, change as change_krea2_selection, validate as validate_krea2_component, validate_selected as validate_krea2_selected
 from kohya_core.zimage_models import settings as zimage_settings, discover as zimage_components, validate_selection as validate_zimage_selection, missing as zimage_missing
-from kohya_core import ideogram46_models, loss_masks
+from kohya_core import ideogram46_models, loss_masks, slider_project
 from kohya_core.project_config import WORKSPACE_PARAM_KEYS, BOOL_PARAM_KEYS, training_params, caption_summary, dataset_images, read_caption, normalize_batch_size, normalize_gradient_checkpointing, image_preprocess_options, run_training
 
 try:
@@ -680,13 +680,16 @@ class ModernUIBridge(LoRAWorkbenchBridge):
             return {"ok": False, "error": "该模式没有可在新版训练页管理的模型下载列表。"}
         title, description, links_name, dir_name, files_name, required = spec
         links = dict(getattr(self.core, links_name, {}))
+        config = (self.core.load_project(str(project_name)) or {}) if project_name else {}
+        moss_slider = mode == "moss_fz" and config.get("training_kind") == "slider"
+        if moss_slider:
+            description = "MOSS-Image Base 滑块 LoRA"
+            links = {key: entry for key, entry in links.items() if key in required}
         if mode == "moss_fz" and "te" in links:
-            config = self.core.load_project(str(project_name or "")) if project_name else {}
             if moss_quantized(config):
                 entry = links["te"]
                 links["te"] = (entry[0], "Qwen3.5-9B 文本编码器（默认 BF16；可选本地 INT8 / 4-bit GPTQ）", *entry[2:])
         asset_dir = str(getattr(self.core, dir_name)())
-        config = self.core.load_project(str(project_name or "")) if project_name else {}
         selection = qwen21_settings(config) if mode == "qwen21_fz" else moss_settings(config) if mode == "moss_fz" else zimage_fz_settings(config) if mode == "zimage_fz" else h3_settings(config) if mode == "h3_fz" else krea2_settings(config) if mode == "krea2_fz" else None
         if mode == "krea2_fz":
             state = krea2_rows(self.core, selection, allow_fp8=links_name == "KREA2_FZ_MODEL_LINKS")
@@ -697,7 +700,7 @@ class ModernUIBridge(LoRAWorkbenchBridge):
         required = set(required)
         if links_name == "KREA2_FZ_MODEL_LINKS":
             required.add(krea2_encoder_key(existing, selection))
-        if mode == "moss_fz":
+        if mode == "moss_fz" and not moss_slider:
             params = self._classic_training_params(config or {"mode": mode}, project_name)
             required.discard("dit")
             required.add(moss_training_key(params))
@@ -741,7 +744,9 @@ class ModernUIBridge(LoRAWorkbenchBridge):
                 "selected": bool(row.get("selected")), "in_use": bool(row.get("in_use")),
             })
         note = ""
-        if mode == "moss_fz":
+        if moss_slider:
+            note = "准备 Base 底模、Qwen3.5-9B 文本编码器和 FLUX.2 VAE。滑块使用训练底模生成权重对照。"
+        elif mode == "moss_fz":
             note = "选择已有文件或按需下载。训练可选 Base、Heal 或 SFT 浮点底模；Heal 使用自身预览。小显存文本编码器逐层加载；分片请放在同一目录。"
         elif mode == "zimage_fz":
             note = "Turbo BF16 / FP16 单文件、Qwen3-4B、FLUX.1 VAE 和训练适配器均需准备，可指定已有文件。适配器训练时冻结，预览和成品不包含它。Base 请使用 AI Toolkit 入口。"
@@ -4642,8 +4647,8 @@ class ModernUIBridge(LoRAWorkbenchBridge):
                 template_name = choice["template"]
                 if training_type not in ("character", "style", "concept", "slider", "multi_character"):
                     raise ValueError("训练目的无效。")
-                if training_type == "slider" and choice["mode"] not in ("anima_fz", "sdxl_fz"):
-                    raise ValueError("滑块请选择 SDXL / 标准 28 层 Anima 的 Fizgig v7.0.1 入口。")
+                if training_type == "slider" and choice["mode"] not in slider_project.FAMILIES:
+                    raise ValueError("滑块请选择 SDXL、标准 28 层 Anima 或 MOSS-Image Base 的 Fizgig 入口。")
                 if training_type == "multi_character":
                     from kohya_core.multi_character import IMAGE_MODES
                     if choice["mode"] not in IMAGE_MODES: raise ValueError("多角色模式需要图像 LoRA 训练入口。")
@@ -4679,10 +4684,9 @@ class ModernUIBridge(LoRAWorkbenchBridge):
         }
         if not imported_config:
             if training_type == "slider":
-                if mode not in ("anima_fz", "sdxl_fz"):
+                if mode not in slider_project.FAMILIES:
                     return {"ok": False, "error": "滑块入口尚未接入所选模型。"}
-                from kohya_core.slider_project import normalize
-                data.update(training_kind="slider", slider=normalize({}), unet_only=True)
+                data.update(training_kind="slider", slider=slider_project.normalize({}), unet_only=True)
             if training_type == "multi_character":
                 from kohya_core.multi_character import IMAGE_MODES
                 if mode not in IMAGE_MODES: return {"ok": False, "error": "多角色模式请选择图像人物 LoRA 入口。"}

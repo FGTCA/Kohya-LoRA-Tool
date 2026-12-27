@@ -242,9 +242,13 @@ const trainActionLabel = computed(() => workspaceOpen.value ? '一键开始训�
 const guideSteps = computed(() => {
   if (workspaceKind.value !== 'slider' || !workspaceOpen.value) return modeWorkspace.value?.guide_steps ?? []
   const settings = workspaceConfig.value?.slider
+  const moss = workspaceProject.value?.mode === 'moss_fz'
+  const mossComponents = modeWorkspace.value?.moss_components?.items
   return [
     {id:'fizgig', label:'① 训练环境', button:'配置', action:'cmd_install_fizgig', check:'fizgig', tip:'Fizgig v8.9.6。', done:Boolean(modeWorkspace.value?.engine_ready)},
-    {id:'base', label:'② 选择底模', button:'选择', action:'cmd_pick_model_type', check:'base', tip:'SDXL / 标准 28 层 Anima。', done:Boolean(workspaceConfig.value?.base_model)},
+    moss
+      ? {id:'moss_models', label:'② 模型与组件', button:'配置', action:'cmd_dl_moss_models', check:'moss_models', tip:'MOSS-Image Base、文本编码器与 VAE。', done:Boolean(mossComponents?.length && mossComponents.every(item => item.present))}
+      : {id:'base', label:'② 选择底模', button:'选择', action:'cmd_pick_model_type', check:'base', tip:'SDXL / 标准 28 层 Anima。', done:Boolean(workspaceConfig.value?.base_model)},
     {id:'goal', label:'③ 训练目标', button:'设置', action:'cmd_pick_raw', check:'goal', tip:'设置目标与数据来源。', done:Boolean(settings?.name && settings?.neutral)},
   ]
 })
@@ -586,8 +590,8 @@ async function saveDialog() {
         }
         const template = templates.value.find((item) => item.name === templateName.value)
         const imported = importedConfigPreview.value
-        const mode = String(imported?.mode ?? (createGoal.value === 'slider' ? `${createChoice.value?.model || 'sdxl'}_fz` : modeOverrideForSelectedTemplate() || template?.mode || 'character'))
-        const baseType = String(imported?.base_type ?? (createGoal.value === 'slider' ? createChoice.value?.model || 'sdxl' : template?.base_type ?? (mode === 'qwen_image' ? 'qwen_image' : 'sdxl')))
+        const mode = String(imported?.mode ?? (modeOverrideForSelectedTemplate() || template?.mode || 'character'))
+        const baseType = String(imported?.base_type ?? template?.base_type ?? (mode === 'qwen_image' ? 'qwen_image' : 'sdxl'))
         const matchingTemplate = templates.value.find((item) => item.mode === mode && (!item.base_type || item.base_type === baseType))
           ?? templates.value.find((item) => item.mode === mode)
           ?? template
@@ -601,7 +605,7 @@ async function saveDialog() {
           training_kind: imported?.training_kind ?? (createGoal.value === 'multi_character' ? 'multi_character' : createGoal.value === 'slider' ? 'slider' : 'standard'),
           mode_label: createGoal.value === 'multi_character' || imported?.training_kind === 'multi_character' ? '多角色 LoRA' : createGoal.value === 'slider' ? '概念滑块 LoRA' : firstEngineLabel ?? matchingTemplate?.mode_label ?? mode,
           base_type: baseType,
-          base_type_label: mode === 'ideogram46_fz' ? 'Ideogram 4.6 Dev' : qwenTemplate ? (mode === 'zimage' ? 'Z-Image' : 'Qwen-Image') : baseTypeLabel ?? baseType,
+          base_type_label: mode === 'moss_fz' ? 'MOSS-Image' : mode === 'ideogram46_fz' ? 'Ideogram 4.6 Dev' : qwenTemplate ? (mode === 'zimage' ? 'Z-Image' : 'Qwen-Image') : baseTypeLabel ?? baseType,
           raw_dir: '',
           base_model: String(imported?.base_model ?? ''),
         }

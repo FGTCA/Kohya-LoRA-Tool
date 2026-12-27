@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 
 SCHEMA_VERSION = 1
+FAMILIES = {"sdxl_fz": "sdxl", "anima_fz": "anima", "moss_fz": "moss_image"}
 PURPOSES = {"bidirectional": "双向变化", "reduce": "减弱效果", "enhance": "增强效果"}
 PRESETS = {"trial": {"steps": 128, "bank": 4}, "formal": {"steps": 768, "bank": 8}}
 DEFAULTS = dict(schema_version=1, purpose="bidirectional", source="text", name="", neutral="",
@@ -87,18 +88,28 @@ def schedule(settings, train_count=None):
 
 def parameters(config, name):
     settings = normalize(config.get("slider"))
-    family = str(config.get("base_type") or "sdxl")
-    if family not in ("sdxl", "anima") or config.get("mode") != family + "_fz":
-        raise ValueError("滑块首批入口为 SDXL / 标准 28 层 Anima（Fizgig v7.0.1）。")
+    mode = str(config.get("mode") or "")
+    base_type = str(config.get("base_type") or "sdxl")
+    if mode not in FAMILIES or (mode != "moss_fz" and FAMILIES[mode] != base_type):
+        raise ValueError("概念滑块支持 SDXL、标准 28 层 Anima 和 MOSS-Image Base。")
     params = config.get("params") or {}
     if not isinstance(params, dict): raise ValueError("训练参数需要为对象。")
-    from .fizgig_engine import SUPPORTED_V7
-    version = params.get("fizgig_version", "v7.0.1")
+    from .fizgig_engine import LATEST_VERSION, LEGACY_V7, SUPPORTED_V7
+    moss = mode == "moss_fz"
+    version = params.get("fizgig_version", LATEST_VERSION if moss else LEGACY_V7)
+    if moss and version != LATEST_VERSION:
+        raise ValueError("MOSS-Image 滑块需要 Fizgig %s，请更新训练引擎。" % LATEST_VERSION)
     if version not in SUPPORTED_V7:
-        raise ValueError("滑块需要 Fizgig v7.0.1，不能使用旧版本入口。")
-    return dict(training_kind="slider", slider=settings, project=name, mode=family + "_fz", base_type=family,
+        raise ValueError("所选 Fizgig 版本未接入滑块训练。")
+    if moss and (params.get("moss_train_sft") or params.get("moss_train_heal")):
+        raise ValueError("MOSS-Image 滑块请选择 Base 训练底模。")
+    result = dict(training_kind="slider", slider=settings, project=name, mode=mode, base_type=base_type,
                 fizgig_version=version, base_model=str(config.get("base_model") or ""),
                 raw_dir=settings["positive_dir"], rank=settings["rank"], alpha=settings["alpha"],
                 unet_lr=settings["learning_rate"], te_lr="不参与训练", train_text_encoder=False,
                 resolution=settings["resolution"], quant_mode=settings["precision"], sample_seed=settings["seed"],
                 sample_preview=True, at_sub_mode="slider")
+    if moss:
+        from .moss_models import REQUIRED, settings as moss_settings
+        result["moss_models"] = {key: path for key, path in moss_settings(config).items() if key in REQUIRED}
+    return result

@@ -10,6 +10,11 @@ const defaults: SliderSettings = { schema_version: 1, purpose: 'bidirectional', 
   positive_dir: '', negative_dir: '', pairs: [], preset: 'trial', steps: 768, rank: 8, alpha: 8, learning_rate: .00005, resolution: 512, seed: 42,
   guidance: 1, diff_weight: .75, precision: 'auto', validation_prompts: '', sample_steps: 25, cfg: 4.5 }
 const draft = reactive<SliderSettings>({ ...defaults })
+const moss = computed(() => props.project.mode === 'moss_fz')
+const anima = computed(() => props.project.mode === 'anima_fz')
+const modelLabel = computed(() => moss.value ? 'MOSS-Image Base' : anima.value ? 'Anima · 标准 28 层' : 'SDXL')
+const modelAction = computed(() => moss.value ? 'cmd_dl_moss_models' : anima.value ? 'cmd_dl_anima_fz_models' : 'cmd_dl_sdxl_fz_models')
+const mossBase = computed(() => props.details?.moss_components?.items?.find(item => item.key === 'dit'))
 const base = ref('')
 const saved = ref('')
 const checking = ref(false)
@@ -23,11 +28,16 @@ const pairImages = ref<{ positive: string; negative: string }>({ positive: '', n
 const kinds = [{ key: 'bidirectional', label: '双向变化', note: '正负权重分别控制两端状态。' }, { key: 'reduce', label: '减弱效果', note: '正权重越大，抑制越强。' }, { key: 'enhance', label: '增强效果', note: '正权重越大，增强越强。' }] as const
 const positiveLabel = computed(() => draft.purpose === 'reduce' ? '效果减弱图像' : draft.purpose === 'enhance' ? '效果增强图像' : '正向图像')
 const negativeLabel = computed(() => draft.purpose === 'bidirectional' ? '负向图像' : '基准图像')
-const patch = computed<ProjectConfig>(() => ({ training_kind: 'slider', base_model: base.value, unet_only: true,
-  slider: JSON.parse(JSON.stringify(draft)), params: { fizgig_version: String(props.config?.params?.fizgig_version || 'v7.0.1') } }))
+const patch = computed<ProjectConfig>(() => ({
+  training_kind: 'slider',
+  ...(moss.value ? {} : { base_model: base.value }),
+  unet_only: true,
+  slider: JSON.parse(JSON.stringify(draft)),
+  params: { fizgig_version: String(props.config?.params?.fizgig_version || (moss.value ? 'v8.9.6' : 'v7.0.1')) },
+}))
 const unsaved = computed(() => JSON.stringify(patch.value) !== saved.value)
 const requestedSteps = computed(() => draft.preset === 'trial' ? 128 : draft.preset === 'formal' ? 768 : draft.steps)
-const missing = computed(() => !base.value ? '请选择底模' : !draft.name.trim() ? '请填写滑块名称' : !draft.neutral.trim() ? '请填写基准提示词' :
+const missing = computed(() => !moss.value && !base.value ? '请选择底模' : !draft.name.trim() ? '请填写滑块名称' : !draft.neutral.trim() ? '请填写基准提示词' :
   draft.source === 'pairs' ? !draft.positive_dir || !draft.negative_dir ? '请选择两端图像目录' : '' :
   draft.purpose === 'bidirectional' ? !draft.positive.trim() || !draft.negative.trim() ? '请填写两端完整提示词' : '' : !draft.effect.trim() ? '请填写目标效果' : '')
 let hydrating = false
@@ -85,20 +95,37 @@ function startTraining() {
   if (!props.desktop) return emit('notify', '浏览器仅预览界面；训练请使用桌面程序。')
   emit('train', patch.value)
 }
+async function openModelDialog() {
+  if (moss.value) emit('classicAction', modelAction.value, patch.value)
+  else await browse('model')
+}
 defineExpose({ hasUnsavedChanges: () => unsaved.value, startTraining, save: () => emit('save', patch.value),
   guideAction: async (action: string) => {
-    if (action === 'cmd_pick_model_type') await browse('model')
+    if (action === 'cmd_pick_model_type') await openModelDialog()
     else if (action === 'cmd_pick_raw') document.getElementById('slider-goal-panel')?.scrollIntoView({ block: 'start' })
     else emit('classicAction', action, patch.value)
     return patch.value
-  }, openModelDialog: () => browse('model') })
+  }, openModelDialog })
 </script>
 
 <template>
   <div class="slider-workspace">
-    <header class="workspace-header"><button type="button" @click="emit('back', patch)">← 返回项目</button><div><h1>概念滑块 LoRA</h1><span>{{ project.name }} · {{ project.base_type === 'anima' ? 'Anima · 标准 28 层' : 'SDXL' }}</span></div><button type="button" @click="emit('classicAction', 'export_config', patch)">导出配置</button><button type="button" :disabled="!unsaved" @click="emit('save', patch)">{{ unsaved ? '保存设置' : '设置已保存' }}</button></header>
+    <header class="workspace-header"><button type="button" @click="emit('back', patch)">← 返回项目</button><div><h1>概念滑块 LoRA</h1><span>{{ project.name }} · {{ modelLabel }}</span></div><button type="button" @click="emit('classicAction', 'export_config', patch)">导出配置</button><button type="button" :disabled="!unsaved" @click="emit('save', patch)">{{ unsaved ? '保存设置' : '设置已保存' }}</button></header>
     <div class="intro"><p>通过文字或图片对定义变化方向，以 LoRA 权重调节强度。</p><span>实验性功能 · GPU 实训待验证</span></div>
-    <div class="model-bar"><div><span>训练底模</span><strong>{{ base ? base.split(/[\\/]/).pop() : '未选择底模' }}</strong><small>{{ base || (project.base_type === 'anima' ? '标准 28 层 Anima · 需配置文本编码器与 VAE' : '完整 SDXL safetensors 底模') }}</small></div><button type="button" @click="browse('model')">选择底模</button><button type="button" @click="emit('classicAction', project.base_type === 'anima' ? 'cmd_dl_anima_fz_models' : 'cmd_dl_sdxl_fz_models', patch)">获取模型</button><button type="button" @click="emit('classicAction', 'cmd_install_fizgig', patch)">配置环境</button><button v-if="project.base_type === 'anima'" type="button" @click="emit('classicAction', 'anima_components', patch)">配置 Anima 组件</button></div>
+    <div class="model-bar">
+      <div v-if="moss">
+        <span>训练底模</span><strong>MOSS-Image Base</strong>
+        <small>{{ mossBase?.present ? mossBase.path : '需配置 Base、Qwen3.5-9B 文本编码器与 FLUX.2 VAE' }}</small>
+      </div>
+      <div v-else>
+        <span>训练底模</span><strong>{{ base ? base.split(/[\\/]/).pop() : '未选择底模' }}</strong>
+        <small>{{ base || (anima ? '标准 28 层 Anima · 需配置文本编码器与 VAE' : '完整 SDXL safetensors 底模') }}</small>
+      </div>
+      <button v-if="!moss" type="button" @click="openModelDialog">选择底模</button>
+      <button type="button" @click="emit('classicAction', modelAction, patch)">{{ moss ? '配置模型与组件' : '获取模型' }}</button>
+      <button type="button" @click="emit('classicAction', 'cmd_install_fizgig', patch)">配置环境</button>
+      <button v-if="anima" type="button" @click="emit('classicAction', 'anima_components', patch)">配置 Anima 组件</button>
+    </div>
     <div class="workspace-columns">
       <div class="left-flow">
         <section id="slider-goal-panel" class="panel"><header><span class="step">01</span><h2>训练目标</h2></header>

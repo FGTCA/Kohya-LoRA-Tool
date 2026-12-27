@@ -7,8 +7,8 @@ import time
 import uuid
 from . import slider_project as schema
 from . import slider_dataset as dataset
-from .fizgig_engine import VERSION, COMMIT, source_commit, SUPPORTED_V7, runtime, source_version, _env, _write
-from .fizgig_adapter import models, _validate, _helper_configs
+from .fizgig_engine import source_commit, runtime, source_version, ensure_preview_offloading, _env, _write
+from .fizgig_adapter import models, missing, _validate, _helper_configs
 
 
 def prepare(core, config, name):
@@ -19,11 +19,13 @@ def prepare(core, config, name):
     if settings["source"] == "text": schema.prompts(settings)
     validations = schema.validation_prompts(settings)
     record = runtime(core, params["fizgig_version"])
-    if not Path(record["python"]).is_file() or source_version(record["source"]) != record["version"] or record["version"] not in SUPPORTED_V7:
-        raise ValueError("滑块训练需要 Fizgig v7.0.1。请先安装 / 更新 Fizgig 引擎，原有项目仍使用原版本。")
-    family = params["base_type"]
+    if not Path(record["python"]).is_file() or source_version(record["source"]) != params["fizgig_version"]:
+        raise ValueError("请先安装或修复滑块项目所用的 Fizgig %s 引擎。" % params["fizgig_version"])
+    family = schema.FAMILIES[params["mode"]]
     files = models(core, family, params)
-    _validate(core, family, files)
+    if family == "moss_image" and not all(files.get(key) for key in ("dit", "te", "vae")):
+        raise ValueError("；".join(missing(core, family, params)))
+    _validate(core, family, files, version=record["version"])
     vendor = core.detect_gpu_vendor()
     if vendor not in ("amd", "nvidia"): raise ValueError("尚未识别可用的 NVIDIA / AMD 显卡，请先检查训练环境。")
     scanned = dataset.scan(settings) if settings["source"] == "pairs" else None
@@ -39,7 +41,8 @@ def prepare(core, config, name):
         warnings.append("正式训练的数据很少，请优先补充不同构图的对照；增加步数不能替代样本多样性。")
     return {"ok": True, "plan": dict(project_name=name, mode=params["mode"], mode_label="概念滑块 LoRA",
         training_kind="slider", training_engine="fizgig", engine_label="Fizgig %s · 滑块训练" % record["version"],
-        model_label=family.upper() if family == "sdxl" else "Anima · 标准 28 层", model_path=files["dit"],
+        model_label={"sdxl": "SDXL", "anima": "Anima · 标准 28 层", "moss_image": "MOSS-Image Base"}[family],
+        model_path=files["dit"],
         model_size="", model_download_required=False, raw_dir=settings["positive_dir"],
         image_count=len(scanned["train"]) if scanned else run_schedule["items"],
         data_count=len(scanned["train"]) if scanned else run_schedule["items"],
@@ -63,14 +66,17 @@ def prepare(core, config, name):
 
 def train(core, config, name, logf=print, progress=None):
     plan = prepare(core, config, name)["plan"]
-    params = schema.parameters(config, name)
+    params = plan["config_summary"]
     settings = params["slider"]
-    family = params["base_type"]
+    family = schema.FAMILIES[params["mode"]]
     record = runtime(core, params["fizgig_version"])
     files = models(core, family, params)
     if family == "anima":
         from .anima_ckpt import resolve_train_base
         files["dit"], _ = resolve_train_base(files["dit"], logf=logf)
+    if family == "moss_image":
+        files = {key: files[key] for key in ("dit", "te", "vae")}
+        ensure_preview_offloading(record, logf)
     core.check_stop()
     recipe = dict(settings=settings, family=family, files=files, schedule=plan["slider_schedule"],
                   multipliers=schema.multipliers(settings), commit=source_commit(record["version"]), backend_version=1,
@@ -109,7 +115,10 @@ def train(core, config, name, logf=print, progress=None):
     if helper:
         folder, repo = helper
         env["FIZGIG_LOCAL_HELPERS"] = json.dumps({repo: folder})
-        env["FIZGIG_ANIMA_HELPER_DIR" if family == "anima" else "FIZGIG_SDXL_CONFIG_DIR"] = folder
+        if family == "anima":
+            env["FIZGIG_ANIMA_HELPER_DIR"] = folder
+        elif family == "sdxl":
+            env["FIZGIG_SDXL_CONFIG_DIR"] = folder
     env["PYTHONUNBUFFERED"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
     monitored = core._attach_train_monitor(logf, progress, lr=settings["learning_rate"])
@@ -119,7 +128,7 @@ def train(core, config, name, logf=print, progress=None):
             core.check_stop(); monitored("[滑块] 正在缓存配对%s…" % ("图像" if stage == "latents" else "共有描述"))
             cmd = [record["python"], str(Path(record["source"]) / "src/fizgig/families/cache.py"), "--family", family,
                    "--stage", stage, "--dataset_config", str(dataset_config), "--model", files[model_key],
-                   "--slider", "--skip_existing", "--batch_size", "1", "--num_workers", "0"]
+                   "--slider", "--skip_existing", "--batch_size", "1", "--num_workers", "1"]
             if core.run_stream(cmd, cwd=record["source"], env=env, logf=monitored): raise RuntimeError("滑块图片对缓存失败，请查看训练日志。")
     runner = Path(core.KIT_DIR) / "training_backends/sliders/run.py"
     if not runner.is_file(): raise RuntimeError("安装包缺少滑块训练脚本，请使用完整安装包。")

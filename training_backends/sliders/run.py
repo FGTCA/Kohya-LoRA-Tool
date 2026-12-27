@@ -1,16 +1,26 @@
 """Versioned slider extension, executed only by the selected Fizgig GPU environment.
 
-Uses Fizgig v7.0.1's signed prompt/pair objectives and native LoRA serialization.
+Uses Fizgig's signed prompt/pair objectives and native LoRA serialization.
 All extensions are scoped to this child; installed upstream sources are never edited.
 """
 from __future__ import annotations
 import argparse
+from contextlib import ExitStack, contextmanager
+import inspect
 import json
 import logging
 import math
 from pathlib import Path
 import sys
 import time
+
+
+# Pinned by kohya_core.fizgig_engine. The child runs in a separate environment.
+UPSTREAM_VERSIONS = {
+    "1c8ec88edc1a4f99f73585aeae00fec740b12ea6": "v7.0.1",
+    "7ee4986dae28fe35cc4ef636b984729624b32b42": "v7.3.1",
+    "a62e644e0bd954240a26b619cf307db4ac64a390": "v8.9.6",
+}
 
 
 def atomic_json(path, value):
@@ -20,9 +30,23 @@ def atomic_json(path, value):
     staged.replace(path)
 
 
+@contextmanager
+def _moss_inference_swap(driver, dit):
+    offloader = getattr(dit, "offloader", None)
+    switch = offloader is not None and not offloader.forward_only
+    if switch:
+        driver.block_swap_mode(dit, inference=True)
+    try:
+        yield
+    finally:
+        if switch:
+            driver.block_swap_mode(dit, inference=False)
+
+
 def run(args):
     recipe = json.loads(Path(args.recipe).read_text(encoding="utf-8"))
-    if recipe.get("backend_version") != 1 or recipe.get("commit") != "1c8ec88edc1a4f99f73585aeae00fec740b12ea6":
+    version = UPSTREAM_VERSIONS.get(recipe.get("commit"))
+    if recipe.get("backend_version") != 1 or not version:
         raise ValueError("Slider backend / upstream version mismatch")
     sys.path.insert(0, str(Path(args.source) / "src"))
     import torch
@@ -34,7 +58,18 @@ def run(args):
     output = Path(recipe["output_dir"])
     desc = get_family(recipe["family"])
     if not desc or not desc.slider_training: raise ValueError("This family has no signed slider objective")
+    moss = recipe["family"] == "moss_image"
     if not torch.cuda.is_available(): raise RuntimeError("当前训练环境没有可用 GPU（NVIDIA / ROCm），请修复环境。")
+    if moss and settings["source"] == "text":
+        from fizgig.moss_image.driver import MOSSImageDriver
+        native_moss_generate = MOSSImageDriver.generate
+
+        def moss_generate(driver, dit, *values, **options):
+            # Practice-bank renders run outside the trainer's usual preview swap handling.
+            with _moss_inference_swap(driver, dit):
+                return native_moss_generate(driver, dit, *values, **options)
+
+        MOSSImageDriver.generate = moss_generate
     native_clip = torch.nn.utils.clip_grad_norm_
     def finite_clip(*values, **options):
         options['error_if_nonfinite'] = True
@@ -54,7 +89,7 @@ def run(args):
             print("[滑块阶段] finish: 正在保存最终模型", flush=True)
         metadata = dict(metadata or {})
         metadata.update(kohya_training_kind="concept_slider", kohya_slider_schema="1", kohya_slider_purpose=settings["purpose"],
-                        kohya_slider_name=settings["name"], kohya_slider_source=settings["source"], kohya_slider_zero="adapter_disabled", kohya_slider_backend="fizgig-v7.0.1",
+                        kohya_slider_name=settings["name"], kohya_slider_source=settings["source"], kohya_slider_zero="adapter_disabled", kohya_slider_backend="fizgig-" + version,
                         kohya_slider_positive=(recipe.get("slider_prompts") or ["", settings["positive"], ""])[1],
                         kohya_slider_negative=(recipe.get("slider_prompts") or ["", "", settings["negative"]])[2],
                         kohya_slider_base=Path(files["dit"]).name)
@@ -62,8 +97,31 @@ def run(args):
     FamilyLoRA.save = save_with_direction
     if settings["source"] == "text":
         native_step = trainer._prompt_slider_step
-        def finite_prompt_step(*a, **kw):
-            loss, timestep = native_step(*a, **kw)
+
+        def finite_prompt_step(driver, dit, *values, **options):
+            if moss and getattr(dit, "offloader", None) is not None:
+                predict = driver.predict
+                with ExitStack() as inference:
+                    in_teacher = False
+
+                    def predict_with_swap(*args, **kwargs):
+                        nonlocal in_teacher
+                        # The frozen targets have several forwards with no backward to restore swapped blocks.
+                        if not torch.is_grad_enabled() and not in_teacher:
+                            inference.enter_context(_moss_inference_swap(driver, dit))
+                            in_teacher = True
+                        elif torch.is_grad_enabled() and in_teacher:
+                            inference.close()
+                            in_teacher = False
+                        return predict(*args, **kwargs)
+
+                    driver.predict = predict_with_swap
+                    try:
+                        loss, timestep = native_step(driver, dit, *values, **options)
+                    finally:
+                        driver.predict = predict
+            else:
+                loss, timestep = native_step(driver, dit, *values, **options)
             if not math.isfinite(loss): raise RuntimeError("滑块损失出现非有限值，停止训练；请降低学习率或检查精度。")
             return loss, timestep
         trainer._prompt_slider_step = finite_prompt_step
@@ -71,7 +129,7 @@ def run(args):
     held_latents = []
     pair_validation = []
     result['pair_validation'] = pair_validation
-    def validate_pairs(driver, dit, net, vae, cond, epoch):
+    def validate_pairs(driver, dit, net, vae, cond, epoch, swapped):
         if not recipe['holdout']: return
         from fizgig.families import quant
         import numpy as np
@@ -79,8 +137,11 @@ def run(args):
         device = next(dit.parameters()).device
         if not held_latents:
             # Holdout pairs are never in the training config. Cap numerical evaluation to two deterministic pairs.
-            quant.move(dit, 'cpu')
-            torch.cuda.empty_cache()
+            park_token = driver.park_for(dit, device, None, "slider holdout encoding")
+            parked = park_token is None and not swapped
+            if parked:
+                quant.move(dit, 'cpu')
+                torch.cuda.empty_cache()
             try:
                 for pair in recipe['holdout'][:2]:
                     images = []
@@ -88,12 +149,18 @@ def run(args):
                         with Image.open(pair[side]) as image: images.append(np.array(image.convert('RGB')))
                     held_latents.append(driver.encode_images(vae, images))
             finally:
-                quant.move(dit, device)
+                if park_token is not None:
+                    driver.unpark(dit, device, park_token)
+                elif parked:
+                    quant.move(dit, device)
         baseline, adapted = [], []
         was_training = dit.training
         dit.eval()
         try:
-            with torch.no_grad():
+            with ExitStack() as evaluation:
+                evaluation.enter_context(torch.no_grad())
+                if moss and swapped:
+                    evaluation.enter_context(_moss_inference_swap(driver, dit))
                 for i, endpoints in enumerate(held_latents):
                     for j, endpoint in enumerate(endpoints):
                         latent = endpoint[None].to(device)
@@ -110,6 +177,7 @@ def run(args):
             net.set_trainable_multiplier(1.)
             dit.train(was_training)
     native_render = trainer._render_previews
+    batch_encode = "prompts" in inspect.signature(trainer._encode_override).parameters
     cached_validation = []
     validation = recipe["validation_prompts"] or [settings["neutral"] + ", full scene composition", settings["neutral"] + ", close-up framing"]
     # Never permit ordinary sample_override.json to change fixed slider comparison conditions.
@@ -131,8 +199,12 @@ def run(args):
         try:
             if not cached_validation:
                 device = next(dit.parameters()).device
-                for prompt in validation:
-                    cached_validation.extend(trainer._encode_override(driver, files["te"], prompt, dit, device, parkable=True))
+                parkable = not kw.get("swapped", False)
+                if batch_encode:
+                    cached_validation.extend(trainer._encode_override(driver, files["te"], validation, dit, device, parkable=parkable))
+                else:
+                    for prompt in validation:
+                        cached_validation.extend(trainer._encode_override(driver, files["te"], prompt, dit, device, parkable=parkable))
             all_encoded = [encoded[0], *cached_validation]
             descriptions = [settings["neutral"], *validation]
             # Explicit seed 0 remains fixed; the upstream CLI normally uses 0 for randomized previews.
@@ -142,8 +214,7 @@ def run(args):
             all_paths = []
             for seed in seeds:
                 for i, cond in enumerate(all_encoded):
-                    call = {**kw, "seed": seed + i, "slider": True, "width": settings["resolution"], "height": settings["resolution"],
-                            "steps": settings["sample_steps"], "cfg": settings["cfg"]}
+                    call = {**kw, "seed": seed + i, "slider": True}
                     # Save one complete strip at a time so the gallery need not wait for every validation scene.
                     paths = native_render(driver, dit, net, vae, [cond], out_dir, epoch, **call)
                     all_paths.extend(paths)
@@ -159,7 +230,7 @@ def run(args):
             try:
                 if recipe['holdout']:
                     print("[滑块阶段] sample: 正在验证留出图片对", flush=True)
-                validate_pairs(driver, dit, net, vae, encoded[0], epoch)
+                validate_pairs(driver, dit, net, vae, encoded[0], epoch, kw.get("swapped", False))
             except Exception as exc:
                 result['holdout_validation_error'] = str(exc)[:500]
                 logging.warning('[WARN] 留出图片对数值验证未完成：%s；保留已生成对照，效果仍待检查。', exc)
@@ -174,11 +245,12 @@ def run(args):
     trainer._render_previews = compare
     if recipe["family"] == "sdxl": options = {"prediction": args.prediction}
     else: options = {}
+    swap = -1 if moss and settings["precision"] != "nf4" else 0
     try:
         checkpoint = trainer.train_family(recipe["family"], files["dit"], recipe["dataset_config"], str(output), recipe["output_name"],
             network_dim=settings["rank"], network_alpha=settings["alpha"], learning_rate=settings["learning_rate"],
             max_train_epochs=schedule["epochs"], save_every_n_epochs=schedule["save_every_epochs"],
-            seed=settings["seed"], precision=settings["precision"], blocks_to_swap=0, compile_blocks="off",
+            seed=settings["seed"], precision=settings["precision"], blocks_to_swap=swap, compile_blocks="off",
             gradient_checkpointing=True, gradient_accumulation_steps=1, optimizer_type="adamw", lr_scheduler="constant",
             max_grad_norm=1.0, ema_decay=0, save_state=True, save_state_on_train_end=True, keep_last_n_states=2,
             vae_path=files["vae"], te_path=files["te"], sample_prompts=[settings["neutral"]],
