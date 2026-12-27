@@ -1,7 +1,7 @@
 {
-  "version": "v0.19.30",
-  "setup_url": "https://modelscope.cn/models/FGtiancai/Kohya-LoRA-Tool/resolve/master/Setup.exe",
+  "version": "v0.19.32",
+  "setup_url": "https://github.com/FGTCA/Kohya-LoRA-Tool/releases/download/v0.19.32/Setup.exe",
   "setup_url_cn": "https://modelscope.cn/models/FGtiancai/Kohya-LoRA-Tool/resolve/master/Setup.exe",
-  "setup_sha256": "4ca523825d1de36491d019cebc831b53743e6ffe89db15417a2fdd6b520a3508",
-  "notes": "安装若被拦截，请保留检测名称和安装日志；未签名提示不能单独证明文件有害，也不能据此认定杀毒检测一定是误报。\n\nv0.19.30 · Ideogram 4.6 Dev LoRA（2026-12-12）\n- 新增 Ideogram 4.6 Dev 图片 LoRA 训练，支持从新版训练页启动或加入训练队列。\n- 新手引导可安装项目专用的 Fizgig v9.9.6。现有项目继续使用原来选择的引擎版本。\n- 模型管理支持选择本地 BF16 底模、文本编码器、VAE 和 V2 训练适配器。已有的 Qwen-Image-2.1 文本编码器和 FLUX.2 VAE 可复用。\n- 修复安装 CUDA 13.4 环境时，Windows 下载器请求错误的 torchvision 文件名导致安装失败的问题。"
+  "setup_sha256": "17476b1240da4aa6f4586d56b763c35727566628de0f16225a2bdab9586e3afc",
+  "notes": "安装若被拦截，请保留检测名称和安装日志；未签名提示不能单独证明文件有害，也不能据此认定杀毒检测一定是误报。\n\nv0.19.32 · MOSS-Image 概念滑块（2026-12-27）\n- 新建项目时选择 MOSS-Image Base，再选择「概念滑块」。支持文字指导和图片配对两种训练方式，使用 Fizgig v8.9.6。\n- 可复用本地 Base 底模、Qwen3.5-9B 文本编码器和 FLUX.2 VAE。训练后可查看同种子、不同 LoRA 权重的对照图，权重为 0 时显示底模基线。\n- 修复滑块启动时的引擎版本校验、图片对缓存报错，以及 MOSS 滑块在开启显存块交换时的设备不一致问题。"
 }
